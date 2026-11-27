@@ -1,12 +1,12 @@
 name = "ai-job-hunter"
 main = "src/worker/index.ts"
 compatibility_date = "2026-11-01"
-migrations_dir = "migrations"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "ai-job-hunter-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "4dabdddd-c722-4d4e-8d5c-7b4a67984036"
+migrations_dir = "migrations"
 
 [triggers]
 crons = [
