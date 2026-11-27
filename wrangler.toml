@@ -1,0 +1,15 @@
+name = "ai-job-hunter"
+main = "src/worker/index.ts"
+compatibility_date = "2026-11-01"
+migrations_dir = "migrations"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ai-job-hunter-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+[triggers]
+crons = [
+  "0 */3 * * *",
+  "0 6,7 * * *"
+]

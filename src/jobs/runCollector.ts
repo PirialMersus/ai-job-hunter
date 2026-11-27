@@ -1,0 +1,340 @@
+import { pathToFileURL } from 'node:url';
+import { AiRouter, AllAiProvidersUnavailableError } from '../core/aiRouter.js';
+import { extractPublicContactsFromVacancy } from '../core/contactExtractor.js';
+import {
+  computeJobContentHash,
+  computeJobDedupeHash,
+  normalizeJobUrl
+} from '../core/deduplicator.js';
+import { evaluateVacancyPreFilter } from '../core/preFilter.js';
+import { CORE_CANDIDATE_PROFILE } from '../domain/candidateProfile.js';
+import type { JobSourceAdapter } from '../domain/interfaces.js';
+import { GeminiProvider } from '../providers/ai/geminiProvider.js';
+import { GroqProvider } from '../providers/ai/groqProvider.js';
+import { OpenRouterProvider } from '../providers/ai/openRouterProvider.js';
+import { ArbeitnowSourceAdapter } from '../providers/sources/arbeitnowSource.js';
+import { DjinniRssSourceAdapter } from '../providers/sources/djinniRssSource.js';
+import { DouRssSourceAdapter } from '../providers/sources/douRssSource.js';
+import { GreenhouseSourceAdapter } from '../providers/sources/greenhouseSource.js';
+import { HimalayasSourceAdapter } from '../providers/sources/himalayasSource.js';
+import { LeverSourceAdapter } from '../providers/sources/leverSource.js';
+import { RemotiveSourceAdapter } from '../providers/sources/remotiveSource.js';
+import { WorkerInternalApiClient } from './internalApiClient.js';
+
+export interface CollectorRunnerResult {
+  lockAcquired: boolean;
+  jobsDiscovered: number;
+  jobsIngestedNew: number;
+  jobsUpdated: number;
+  jobsAnalyzed: number;
+  notificationsSent: number;
+  stoppedDueToQuotaExhaustion: boolean;
+  sourceFailures: number;
+}
+
+function parseBoardList(rawList: string | undefined): Array<{ token: string; name: string }> {
+  if (!rawList || rawList.trim().length === 0) {
+    return [];
+  }
+  return rawList
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+    .map((entry) => {
+      const [token, displayName] = entry.split(':');
+      const cleanToken = (token ?? '').trim();
+      const cleanName = (displayName ?? cleanToken).trim();
+      return { token: cleanToken, name: cleanName };
+    })
+    .filter((item) => item.token.length > 0);
+}
+
+export function buildConfiguredSources(env: NodeJS.ProcessEnv): JobSourceAdapter[] {
+  const sources: JobSourceAdapter[] = [
+    new DouRssSourceAdapter(),
+    new DjinniRssSourceAdapter(),
+    new ArbeitnowSourceAdapter(),
+    new HimalayasSourceAdapter(),
+    new RemotiveSourceAdapter()
+  ];
+
+  for (const board of parseBoardList(env.GREENHOUSE_BOARDS)) {
+    sources.push(
+      new GreenhouseSourceAdapter({
+        boardToken: board.token,
+        companyDisplayName: board.name
+      })
+    );
+  }
+
+  for (const board of parseBoardList(env.LEVER_BOARDS)) {
+    sources.push(
+      new LeverSourceAdapter({
+        companySlug: board.token,
+        companyDisplayName: board.name
+      })
+    );
+  }
+
+  return sources;
+}
+
+export async function runCollectorPipeline(options: {
+  env: NodeJS.ProcessEnv;
+  apiClient?: WorkerInternalApiClient;
+  sources?: JobSourceAdapter[];
+  aiRouter?: AiRouter;
+}): Promise<CollectorRunnerResult> {
+  const env = options.env;
+  const workerUrl = (env.WORKER_INTERNAL_API_URL ?? '').trim();
+  const internalSecret = (env.INTERNAL_API_SECRET ?? '').trim();
+
+  if (!options.apiClient && (!workerUrl || !internalSecret)) {
+    throw new Error('WORKER_INTERNAL_API_URL and INTERNAL_API_SECRET are required');
+  }
+
+  const apiClient =
+    options.apiClient ??
+    new WorkerInternalApiClient({
+      baseUrl: workerUrl,
+      internalApiSecret: internalSecret
+    });
+
+  const lockKey = 'collector_and_ai';
+  const runId = await apiClient.acquireRunLock(lockKey, 900);
+  if (!runId) {
+    return {
+      lockAcquired: false,
+      jobsDiscovered: 0,
+      jobsIngestedNew: 0,
+      jobsUpdated: 0,
+      jobsAnalyzed: 0,
+      notificationsSent: 0,
+      stoppedDueToQuotaExhaustion: false,
+      sourceFailures: 0
+    };
+  }
+
+  const result: CollectorRunnerResult = {
+    lockAcquired: true,
+    jobsDiscovered: 0,
+    jobsIngestedNew: 0,
+    jobsUpdated: 0,
+    jobsAnalyzed: 0,
+    notificationsSent: 0,
+    stoppedDueToQuotaExhaustion: false,
+    sourceFailures: 0
+  };
+
+  let runStatus: 'completed' | 'partial' | 'failed' = 'completed';
+  const errorsSummary: string[] = [];
+
+  try {
+    const sources = options.sources ?? buildConfiguredSources(env);
+    const suppressedPatterns = await apiClient.getSuppressedPatterns();
+
+    for (const source of sources) {
+      try {
+        const rawJobs = await source.fetchLatestJobs();
+        result.jobsDiscovered += rawJobs.length;
+
+        const acceptedBatch = [];
+        for (const job of rawJobs) {
+          const decision = evaluateVacancyPreFilter(job, suppressedPatterns);
+          if (!decision.accepted) {
+            continue;
+          }
+          const canonicalUrl = normalizeJobUrl(job.originalUrl);
+          const dedupeHash = computeJobDedupeHash(job.company, job.title, canonicalUrl);
+          const contentHash = computeJobContentHash({
+            title: job.title,
+            company: job.company,
+            rawDescription: job.rawDescription,
+            location: job.location,
+            salaryTextHint: job.salaryTextHint
+          });
+          const contacts = extractPublicContactsFromVacancy(job.rawDescription, canonicalUrl);
+          acceptedBatch.push({
+            dedupeHash,
+            canonicalUrl,
+            contentHash,
+            job,
+            priority: decision.priority,
+            matchedCategoryLabel: decision.matchedCategoryLabel,
+            prefilterScore: decision.prefilterScore,
+            contacts
+          });
+        }
+
+        for (let offset = 0; offset < acceptedBatch.length; offset += 15) {
+          const chunk = acceptedBatch.slice(offset, offset + 15);
+          const ingestRes = await apiClient.ingestJobsBatch(chunk);
+          result.jobsIngestedNew += ingestRes.inserted;
+          result.jobsUpdated += ingestRes.updated;
+        }
+
+        await apiClient.reportSourceStatus({
+          id: source.sourceId,
+          name: source.sourceName,
+          sourceType: source.sourceType,
+          endpointOrToken: source.sourceId,
+          success: true
+        });
+      } catch (sourceError) {
+        result.sourceFailures += 1;
+        runStatus = 'partial';
+        const message = sourceError instanceof Error ? sourceError.message : String(sourceError);
+        errorsSummary.push(`${source.sourceId}: ${message}`);
+        await apiClient.reportSourceStatus({
+          id: source.sourceId,
+          name: source.sourceName,
+          sourceType: source.sourceType,
+          endpointOrToken: source.sourceId,
+          success: false,
+          errorMessage: message
+        });
+      }
+    }
+
+    const aiRouter =
+      options.aiRouter ??
+      new AiRouter([
+        new GeminiProvider({
+          apiKey: env.GEMINI_API_KEY,
+          modelName: env.GEMINI_MODEL || 'gemini-2.5-flash'
+        }),
+        new GroqProvider({
+          apiKey: env.GROQ_API_KEY,
+          modelName: env.GROQ_MODEL || 'llama-3.3-70b-versatile'
+        }),
+        new OpenRouterProvider({
+          apiKey: env.OPENROUTER_API_KEY,
+          modelName: env.OPENROUTER_MODEL || 'openrouter/free',
+          enabled: Boolean((env.OPENROUTER_API_KEY ?? '').trim())
+        })
+      ]);
+
+    const batchSize = Math.min(30, Math.max(1, Number.parseInt(env.AI_BATCH_SIZE ?? '10', 10) || 10));
+    const claimed = await apiClient.claimPendingQueueBatch(batchSize);
+    const feedbackSummary = await apiClient.getFeedbackSummary();
+
+    for (let index = 0; index < claimed.items.length; index += 1) {
+      const item = claimed.items[index]!;
+      const job = await apiClient.getJobById(item.jobId);
+      if (!job) {
+        await apiClient.retryOrFailQueueItem({
+          queueItemId: item.id,
+          mode: 'fail',
+          errorMessage: 'Job record not found'
+        });
+        continue;
+      }
+
+      if (job.status === 'analyzed') {
+        continue;
+      }
+
+      try {
+        const analysis = await aiRouter.analyzeVacancy({
+          job: {
+            sourceId: job.sourceId,
+            sourceName: job.sourceId,
+            externalId: job.externalId,
+            originalUrl: job.originalUrl,
+            title: job.title,
+            company: job.company,
+            rawDescription: job.rawDescription,
+            location: job.location,
+            workFormatHint: job.workFormat,
+            employmentTypeHint: job.employmentType,
+            salaryTextHint: null,
+            publishedAt: job.discoveredAt
+          },
+          canonicalUrl: job.canonicalUrl,
+          priority: job.categoryPriority,
+          matchedCategoryLabel: job.matchedCategoryLabel,
+          candidateProfile: CORE_CANDIDATE_PROFILE,
+          recentFeedbackSummary: feedbackSummary
+        });
+
+        await apiClient.completeQueueItem({
+          queueItemId: item.id,
+          jobId: job.id,
+          analysis
+        });
+        result.jobsAnalyzed += 1;
+      } catch (aiError) {
+        const message = aiError instanceof Error ? aiError.message : String(aiError);
+        if (aiError instanceof AllAiProvidersUnavailableError) {
+          result.stoppedDueToQuotaExhaustion = true;
+          runStatus = 'partial';
+          await apiClient.retryOrFailQueueItem({
+            queueItemId: item.id,
+            mode: 'retry',
+            errorMessage: message,
+            delaySeconds: 1800
+          });
+          for (let rem = index + 1; rem < claimed.items.length; rem += 1) {
+            await apiClient.retryOrFailQueueItem({
+              queueItemId: claimed.items[rem]!.id,
+              mode: 'release',
+              errorMessage: 'Deferred due to AI quota exhaustion'
+            });
+          }
+          break;
+        }
+
+        if (item.attempts >= item.maxAttempts) {
+          await apiClient.retryOrFailQueueItem({
+            queueItemId: item.id,
+            mode: 'fail',
+            errorMessage: message
+          });
+        } else {
+          await apiClient.retryOrFailQueueItem({
+            queueItemId: item.id,
+            mode: 'retry',
+            errorMessage: message,
+            delaySeconds: 300 * Math.pow(2, Math.max(0, item.attempts - 1))
+          });
+        }
+      }
+    }
+
+    if (result.jobsAnalyzed > 0) {
+      const notifSummary = await apiClient.triggerInstantNotifications();
+      result.notificationsSent = notifSummary.sent;
+    }
+  } catch (fatalError) {
+    runStatus = 'failed';
+    errorsSummary.push(fatalError instanceof Error ? fatalError.message : String(fatalError));
+    throw fatalError;
+  } finally {
+    await apiClient.finishRunLock({
+      lockKey,
+      runId,
+      status: runStatus,
+      jobsDiscovered: result.jobsDiscovered,
+      jobsQueued: result.jobsIngestedNew,
+      jobsAnalyzed: result.jobsAnalyzed,
+      notificationsSent: result.notificationsSent,
+      errorSummary: errorsSummary.length > 0 ? errorsSummary.join(' | ').slice(0, 1000) : null
+    });
+  }
+
+  return result;
+}
+
+const isExecutedDirectly =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isExecutedDirectly) {
+  runCollectorPipeline({ env: process.env })
+    .then((summary) => {
+      console.log(JSON.stringify(summary));
+    })
+    .catch((error) => {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+    });
+}
