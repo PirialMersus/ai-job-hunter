@@ -348,6 +348,83 @@ describe('Telegram bot handler, authorization, feedback, and cover letter drafts
     const draftMessage = calls.find((c) => c.method === 'sendMessage');
     assert.match(String(draftMessage?.body.text ?? ''), /Custom concise cover letter/);
   });
+
+  it('shows persistent ReplyKeyboardMarkup after /start and maps all 6 Russian buttons to existing commands', async () => {
+    const db = new InMemoryD1Database();
+    const repository = new D1JobRepository(db);
+    await seedAnalyzedJob(repository, {
+      idSuffix: 'btn-1',
+      title: 'Frontend React Dev',
+      company: 'BtnCo',
+      priority: 'A',
+      skillsMatchScore: 85,
+      hireabilityScore: 80,
+      jobQualityScore: 75,
+      ukraineEligible: 'eligible'
+    });
+    await seedAnalyzedJob(repository, {
+      idSuffix: 'btn-2',
+      title: 'TypeScript UI Dev',
+      company: 'BtnCo2',
+      priority: 'A',
+      skillsMatchScore: 82,
+      hireabilityScore: 78,
+      jobQualityScore: 75,
+      ukraineEligible: 'eligible'
+    });
+
+    const { client, calls } = createMockTelegramClient();
+    let manualDispatchCalled = 0;
+    const bot = new TelegramBotHandler({
+      allowedUserId: '123456',
+      repository,
+      telegramClient: client,
+      onManualDispatchRequest: async () => {
+        manualDispatchCalled += 1;
+        return { triggered: true, httpStatus: 204 };
+      }
+    });
+
+    await bot.handleUpdate({
+      message: { message_id: 1, from: { id: 123456 }, chat: { id: 123456 }, text: '/start' }
+    });
+
+    const startReplyMarkup = calls[0]?.body.reply_markup as {
+      keyboard?: Array<Array<{ text: string }>>;
+      resize_keyboard?: boolean;
+      is_persistent?: boolean;
+    };
+    assert.equal(startReplyMarkup?.is_persistent, true);
+    assert.equal(startReplyMarkup?.resize_keyboard, true);
+    assert.equal(startReplyMarkup?.keyboard?.flat().length, 6);
+
+    const buttonToExpectedAction: Array<[string, string]> = [
+      ['💼 Вакансии', 'command_recent'],
+      ['⭐ Избранное', 'command_saved'],
+      ['📊 Статистика', 'command_stats'],
+      ['🟢 Состояние', 'command_status'],
+      ['🔄 Запустить поиск', 'command_run_now'],
+      ['❓ Помощь', 'command_help']
+    ];
+
+    for (const [buttonText, expectedAction] of buttonToExpectedAction) {
+      const result = await bot.handleUpdate({
+        message: { message_id: 2, from: { id: 123456 }, chat: { id: 123456 }, text: buttonText }
+      });
+      assert.equal(result.action, expectedAction);
+    }
+
+    assert.equal(manualDispatchCalled, 1);
+
+    const recentCall = calls[1];
+    const recentInlineMarkup = recentCall?.body.reply_markup as {
+      inline_keyboard?: Array<Array<{ text: string }>>;
+    };
+    assert.equal(
+      recentInlineMarkup?.inline_keyboard?.flat().some((btn) => btn.text === 'Next ➡️'),
+      true
+    );
+  });
 });
 
 describe('Telegram notifications, Europe/Kyiv digest, message splitting, and API errors', () => {

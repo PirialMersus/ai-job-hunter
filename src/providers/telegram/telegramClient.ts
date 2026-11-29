@@ -10,6 +10,18 @@ export interface InlineKeyboardMarkup {
   inline_keyboard: InlineKeyboardButton[][];
 }
 
+export interface ReplyKeyboardButton {
+  text: string;
+}
+
+export interface ReplyKeyboardMarkup {
+  keyboard: ReplyKeyboardButton[][];
+  resize_keyboard?: boolean;
+  is_persistent?: boolean;
+}
+
+export type TelegramReplyMarkup = InlineKeyboardMarkup | ReplyKeyboardMarkup;
+
 export interface TelegramSendMessageResult {
   messageId: number;
 }
@@ -198,7 +210,7 @@ export class TelegramClient {
     options: {
       parseMode?: 'HTML';
       disableWebPagePreview?: boolean;
-      replyMarkup?: InlineKeyboardMarkup;
+      replyMarkup?: TelegramReplyMarkup;
     } = {}
   ): Promise<TelegramSendMessageResult[]> {
     const chunks = splitTelegramMessage(text);

@@ -1,5 +1,26 @@
 import type { RejectionReason } from '../../domain/types.js';
-import type { InlineKeyboardMarkup } from './telegramClient.js';
+import type { InlineKeyboardMarkup, ReplyKeyboardMarkup } from './telegramClient.js';
+
+export const REPLY_BUTTON_LABELS = {
+  RECENT: '💼 Вакансии',
+  SAVED: '⭐ Избранное',
+  STATS: '📊 Статистика',
+  STATUS: '🟢 Состояние',
+  RUN_NOW: '🔄 Запустить поиск',
+  HELP: '❓ Помощь'
+} as const;
+
+export function buildMainReplyKeyboard(): ReplyKeyboardMarkup {
+  return {
+    keyboard: [
+      [{ text: REPLY_BUTTON_LABELS.RECENT }, { text: REPLY_BUTTON_LABELS.SAVED }],
+      [{ text: REPLY_BUTTON_LABELS.STATS }, { text: REPLY_BUTTON_LABELS.STATUS }],
+      [{ text: REPLY_BUTTON_LABELS.RUN_NOW }, { text: REPLY_BUTTON_LABELS.HELP }]
+    ],
+    resize_keyboard: true,
+    is_persistent: true
+  };
+}
 
 export function buildVacancyActionKeyboard(
   jobId: string,

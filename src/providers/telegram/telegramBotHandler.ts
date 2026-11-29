@@ -13,8 +13,10 @@ import {
   formatVacancyCardHtml
 } from './telegramFormatter.js';
 import {
+  buildMainReplyKeyboard,
   buildRejectionReasonsKeyboard,
-  buildVacancyActionKeyboard
+  buildVacancyActionKeyboard,
+  REPLY_BUTTON_LABELS
 } from './telegramKeyboards.js';
 
 export interface TelegramUpdate {
@@ -65,6 +67,15 @@ const VALID_REJECTION_REASONS: readonly RejectionReason[] = [
   'other'
 ];
 
+const REPLY_BUTTON_TO_COMMAND: Readonly<Record<string, string>> = {
+  [REPLY_BUTTON_LABELS.RECENT]: '/recent',
+  [REPLY_BUTTON_LABELS.SAVED]: '/saved',
+  [REPLY_BUTTON_LABELS.STATS]: '/stats',
+  [REPLY_BUTTON_LABELS.STATUS]: '/status',
+  [REPLY_BUTTON_LABELS.RUN_NOW]: '/run_now',
+  [REPLY_BUTTON_LABELS.HELP]: '/help'
+};
+
 export class TelegramBotHandler {
   private readonly allowedUserId: string;
   private readonly repository: D1JobRepository;
@@ -98,8 +109,9 @@ export class TelegramBotHandler {
         return { handled: true, authorized: false, action: 'rejected_unauthorized_message' };
       }
 
-      const text = (update.message.text ?? '').trim();
-      const command = text.split(/\s+/)[0]?.toLowerCase() ?? '';
+      const rawText = (update.message.text ?? '').trim();
+      const command =
+        REPLY_BUTTON_TO_COMMAND[rawText] ?? (rawText.split(/\s+/)[0]?.toLowerCase() ?? '');
       return await this.handleCommand(chatId, command);
     }
 
@@ -120,6 +132,8 @@ export class TelegramBotHandler {
   }
 
   private async handleCommand(chatId: number, command: string): Promise<BotHandleResult> {
+    const mainKeyboard = buildMainReplyKeyboard();
+
     if (command === '/start') {
       await this.telegramClient.sendMessage(
         chatId,
@@ -128,7 +142,8 @@ export class TelegramBotHandler {
           'You will receive strong-match instant alerts and a daily digest at 09:00 Europe/Kyiv.',
           '',
           'Use /help to see all commands.'
-        ].join('\n')
+        ].join('\n'),
+        { replyMarkup: mainKeyboard }
       );
       return { handled: true, authorized: true, action: 'command_start' };
     }
@@ -144,7 +159,8 @@ export class TelegramBotHandler {
           '/status — Sources, AI queue & last run health',
           '/run_now — Trigger GitHub Actions collector now',
           '/help — Show this message'
-        ].join('\n')
+        ].join('\n'),
+        { replyMarkup: mainKeyboard }
       );
       return { handled: true, authorized: true, action: 'command_help' };
     }
@@ -161,7 +177,9 @@ export class TelegramBotHandler {
 
     if (command === '/stats') {
       const stats = await this.repository.getSystemStats();
-      await this.telegramClient.sendMessage(chatId, formatStatsHtml(stats));
+      await this.telegramClient.sendMessage(chatId, formatStatsHtml(stats), {
+        replyMarkup: mainKeyboard
+      });
       return { handled: true, authorized: true, action: 'command_stats' };
     }
 
@@ -171,26 +189,33 @@ export class TelegramBotHandler {
       const dispatchNote = lastDispatch
         ? `\n\n<b>Last GitHub Dispatch:</b>\n<code>${escapeTelegramHtml(lastDispatch)}</code>`
         : '';
-      await this.telegramClient.sendMessage(chatId, `${formatStatusHtml(status)}${dispatchNote}`);
+      await this.telegramClient.sendMessage(chatId, `${formatStatusHtml(status)}${dispatchNote}`, {
+        replyMarkup: mainKeyboard
+      });
       return { handled: true, authorized: true, action: 'command_status' };
     }
 
     if (command === '/run_now') {
       if (!this.onManualDispatchRequest) {
-        await this.telegramClient.sendMessage(chatId, 'Manual dispatch is not enabled.');
+        await this.telegramClient.sendMessage(chatId, 'Manual dispatch is not enabled.', {
+          replyMarkup: mainKeyboard
+        });
         return { handled: true, authorized: true, action: 'command_run_now_disabled' };
       }
       const dispatchResult = await this.onManualDispatchRequest();
       const messageText = dispatchResult.triggered
         ? `GitHub workflow dispatch succeeded (HTTP ${dispatchResult.httpStatus ?? 204}).`
         : `GitHub workflow dispatch failed: ${escapeTelegramHtml(dispatchResult.reason ?? 'Unknown error')}`;
-      await this.telegramClient.sendMessage(chatId, messageText);
+      await this.telegramClient.sendMessage(chatId, messageText, {
+        replyMarkup: mainKeyboard
+      });
       return { handled: true, authorized: true, action: 'command_run_now' };
     }
 
     await this.telegramClient.sendMessage(
       chatId,
-      'Unknown command. Use /help to view available commands.'
+      'Unknown command. Use /help to view available commands.',
+      { replyMarkup: mainKeyboard }
     );
     return { handled: true, authorized: true, action: 'command_unknown' };
   }
@@ -209,7 +234,8 @@ export class TelegramBotHandler {
     if (!current) {
       await this.telegramClient.sendMessage(
         chatId,
-        mode === 'recent' ? 'No analyzed vacancies found yet.' : 'No saved vacancies yet.'
+        mode === 'recent' ? 'No analyzed vacancies found yet.' : 'No saved vacancies yet.',
+        { replyMarkup: buildMainReplyKeyboard() }
       );
       return;
     }
