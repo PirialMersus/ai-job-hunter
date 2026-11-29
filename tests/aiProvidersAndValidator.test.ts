@@ -183,9 +183,13 @@ describe('aiAnalysisValidator and AI providers', () => {
 
     const parsed = await groqProse.analyzeVacancy(input);
     assert.equal(capturedRequestBody['response_format'], undefined);
-    assert.equal(capturedRequestBody['max_completion_tokens'], 2048);
+    assert.equal(capturedRequestBody['max_completion_tokens'], 6000);
     assert.equal(parsed.aiProviderUsed, 'groq:openai/gpt-oss-20b');
     assert.equal(parsed.skillsMatchScore, 90);
+
+    const truncatedValidJson = validJson.slice(0, validJson.lastIndexOf('}'));
+    const repairedResult = parseAndValidateAiAnalysis(truncatedValidJson, input, 'groq:openai/gpt-oss-20b');
+    assert.equal(repairedResult.skillsMatchScore, 90);
 
     const trailingCommaJson = validJson.replace('"strong_match",', '"strong_match",').replace(/(\}\s*)$/, ',$1').replace(',}', '}');
     const parsedTrailing = parseAndValidateAiAnalysis(

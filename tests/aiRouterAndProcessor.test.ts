@@ -515,4 +515,238 @@ describe('AiRouter and persistent analysisProcessor', () => {
     assert.equal(summary.analyzedCount, 1);
     assert.equal(summary.rescheduledCount, 1);
   });
+
+  it('switches to Groq on Gemini daily_quota 429 and analyzes the exact same vacancy', async () => {
+    const db = new InMemoryD1Database();
+    const repository = new D1JobRepository(db);
+
+    await collectJobsFromSources(
+      [
+        {
+          sourceId: 'src-fallback',
+          sourceName: 'FallbackSource',
+          sourceType: 'api',
+          async fetchLatestJobs() {
+            return [
+              {
+                sourceId: 'src-fallback',
+                sourceName: 'FallbackSource',
+                externalId: 'job-fallback-1',
+                originalUrl: 'https://example.com/fb-1',
+                title: 'Senior Frontend Engineer',
+                company: 'FallbackTargetCo',
+                rawDescription: 'React TypeScript Frontend Specialist',
+                location: 'Remote',
+                workFormatHint: 'remote',
+                employmentTypeHint: 'full_time',
+                salaryTextHint: '$3000',
+                publishedAt: null
+              }
+            ];
+          }
+        }
+      ],
+      repository
+    );
+
+    let geminiInvocationCount = 0;
+    let groqReceivedInputTitle = '';
+
+    const geminiQuotaExhausted: AiAnalysisProvider = {
+      providerName: 'gemini',
+      isEnabled: () => true,
+      isConfigured: () => true,
+      async analyzeVacancy(): Promise<StructuredJobAnalysis> {
+        geminiInvocationCount += 1;
+        throw new AiProviderError({
+          providerName: 'gemini',
+          kind: 'rate_limit',
+          quotaScope: 'daily_quota',
+          message: 'Gemini free tier quota exhausted 429',
+          retryableOnSameProvider: false,
+          fallbackToNextProvider: true
+        });
+      }
+    };
+
+    const groqSuccessfulProvider: AiAnalysisProvider = {
+      providerName: 'groq',
+      isEnabled: () => true,
+      isConfigured: () => true,
+      async analyzeVacancy(input: AiAnalysisInput): Promise<StructuredJobAnalysis> {
+        groqReceivedInputTitle = input.job.title;
+        return parseAndValidateAiAnalysis(createValidAiJsonString(), input, 'groq');
+      }
+    };
+
+    const router = new AiRouter([geminiQuotaExhausted, groqSuccessfulProvider], {
+      maxRetriesPerProvider: 0,
+      baseBackoffMs: 0
+    });
+
+    const summary = await processAnalysisQueueBatch(repository, router, { batchSize: 5 });
+    assert.equal(geminiInvocationCount, 1);
+    assert.equal(groqReceivedInputTitle, 'Senior Frontend Engineer');
+    assert.equal(summary.analyzedCount, 1);
+    assert.equal(summary.stoppedDueToQuotaExhaustion, false);
+
+    const row = db.rawDatabase
+      .prepare('SELECT status, ai_analysis_json FROM jobs LIMIT 1')
+      .get() as { status: string; ai_analysis_json: string };
+    assert.equal(row.status, 'analyzed');
+    assert.match(row.ai_analysis_json, /"aiProviderUsed":"groq"/);
+  });
+
+  it('keeps vacancy in analysis queue without losing it when Gemini 429 and Groq returns unrepairable JSON', async () => {
+    const db = new InMemoryD1Database();
+    const repository = new D1JobRepository(db);
+
+    await collectJobsFromSources(
+      [
+        {
+          sourceId: 'src-broken-groq',
+          sourceName: 'BrokenGroqSource',
+          sourceType: 'api',
+          async fetchLatestJobs() {
+            return [
+              {
+                sourceId: 'src-broken-groq',
+                sourceName: 'BrokenGroqSource',
+                externalId: 'job-unrepairable',
+                originalUrl: 'https://example.com/unrepairable',
+                title: 'Frontend Engineer Malformed',
+                company: 'BrokenCo',
+                rawDescription: 'React TypeScript',
+                location: 'Remote',
+                workFormatHint: 'remote',
+                employmentTypeHint: 'full_time',
+                salaryTextHint: null,
+                publishedAt: null
+              }
+            ];
+          }
+        }
+      ],
+      repository
+    );
+
+    const geminiDailyQuota: AiAnalysisProvider = {
+      providerName: 'gemini',
+      isEnabled: () => true,
+      isConfigured: () => true,
+      async analyzeVacancy(): Promise<StructuredJobAnalysis> {
+        throw new AiProviderError({
+          providerName: 'gemini',
+          kind: 'rate_limit',
+          quotaScope: 'daily_quota',
+          message: 'Gemini daily quota reached',
+          retryableOnSameProvider: false,
+          fallbackToNextProvider: true
+        });
+      }
+    };
+
+    const groqUnrepairableJson: AiAnalysisProvider = {
+      providerName: 'groq',
+      isEnabled: () => true,
+      isConfigured: () => true,
+      async analyzeVacancy(): Promise<StructuredJobAnalysis> {
+        throw new AiProviderError({
+          providerName: 'groq',
+          kind: 'invalid_response',
+          message: 'Malformed JSON from groq: Unexpected token',
+          retryableOnSameProvider: false,
+          fallbackToNextProvider: true
+        });
+      }
+    };
+
+    const router = new AiRouter([geminiDailyQuota, groqUnrepairableJson], {
+      maxRetriesPerProvider: 0,
+      baseBackoffMs: 0
+    });
+
+    const summary = await processAnalysisQueueBatch(repository, router, { batchSize: 5 });
+    assert.equal(summary.analyzedCount, 0);
+    assert.equal(summary.stoppedDueToQuotaExhaustion, true);
+
+    const queueRow = db.rawDatabase
+      .prepare('SELECT status, attempts, last_error FROM analysis_queue LIMIT 1')
+      .get() as { status: string; attempts: number; last_error: string };
+
+    assert.equal(queueRow.status, 'pending');
+    assert.match(queueRow.last_error, /All AI providers unavailable or exhausted/);
+
+    const jobRow = db.rawDatabase
+      .prepare('SELECT status FROM jobs LIMIT 1')
+      .get() as { status: string };
+    assert.equal(jobRow.status, 'queued_for_ai');
+  });
+
+  it('preserves all queue items and stops batch gracefully when all providers are unavailable', async () => {
+    const db = new InMemoryD1Database();
+    const repository = new D1JobRepository(db);
+
+    await collectJobsFromSources(
+      [
+        {
+          sourceId: 'src-all-down',
+          sourceName: 'AllDownSource',
+          sourceType: 'api',
+          async fetchLatestJobs() {
+            return [
+              {
+                sourceId: 'src-all-down',
+                sourceName: 'AllDownSource',
+                externalId: 'job-down-1',
+                originalUrl: 'https://example.com/down-1',
+                title: 'Frontend 1',
+                company: 'DownCo 1',
+                rawDescription: 'React',
+                location: 'Remote',
+                workFormatHint: 'remote',
+                employmentTypeHint: 'full_time',
+                salaryTextHint: null,
+                publishedAt: null
+              },
+              {
+                sourceId: 'src-all-down',
+                sourceName: 'AllDownSource',
+                externalId: 'job-down-2',
+                originalUrl: 'https://example.com/down-2',
+                title: 'Frontend 2',
+                company: 'DownCo 2',
+                rawDescription: 'React',
+                location: 'Remote',
+                workFormatHint: 'remote',
+                employmentTypeHint: 'full_time',
+                salaryTextHint: null,
+                publishedAt: null
+              }
+            ];
+          }
+        }
+      ],
+      repository
+    );
+
+    const router = new AiRouter(
+      [
+        createMockFailingProvider('gemini', 'rate_limit'),
+        createMockFailingProvider('groq', 'rate_limit')
+      ],
+      { maxRetriesPerProvider: 0, baseBackoffMs: 0 }
+    );
+
+    const summary = await processAnalysisQueueBatch(repository, router, { batchSize: 5 });
+    assert.equal(summary.analyzedCount, 0);
+    assert.equal(summary.stoppedDueToQuotaExhaustion, true);
+
+    const allQueueRows = db.rawDatabase
+      .prepare('SELECT status FROM analysis_queue')
+      .all() as Array<{ status: string }>;
+
+    assert.equal(allQueueRows.length, 2);
+    assert.ok(allQueueRows.every((item) => item.status === 'pending'));
+  });
 });

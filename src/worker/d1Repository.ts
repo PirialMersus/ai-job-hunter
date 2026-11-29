@@ -1340,7 +1340,31 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
       )
       .bind(String(thresholdTimestamp))
       .run();
-    return result.meta?.changes ?? 0;
+
+    const changedCount = result.meta?.changes ?? 0;
+    if (changedCount > 0) {
+      const lockKey = 'run_lock_collector_and_ai';
+      const existing = await this.getSetting(lockKey);
+      if (existing) {
+        try {
+          const parsed = JSON.parse(existing) as { runId: string };
+          const activeRun = await this.getTaskRunById(parsed.runId);
+          if (!activeRun || activeRun.status !== 'running') {
+            await this.database
+              .prepare(`DELETE FROM app_settings WHERE setting_key = ?`)
+              .bind(lockKey)
+              .run();
+          }
+        } catch {
+          await this.database
+            .prepare(`DELETE FROM app_settings WHERE setting_key = ?`)
+            .bind(lockKey)
+            .run();
+        }
+      }
+    }
+
+    return changedCount;
   }
 
   private mapTaskRunRow(row: {

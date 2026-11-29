@@ -251,10 +251,21 @@ export function formatLastRunHtml(run: TaskRunRecord | null): string {
     return '<b>📊 Последний поиск</b>\n\nИнформации о запусках пока нет.';
   }
 
+  const isAiQuotaPaused =
+    run.status === 'partial' &&
+    Boolean(
+      run.errorSummary &&
+        (run.errorSummary.includes('приостановлен') ||
+          run.errorSummary.includes('квот') ||
+          run.errorSummary.includes('провайдер'))
+    );
+
   const statusIcons: Record<string, string> = {
     running: '⏳ Выполняется',
     completed: '✅ Успешно',
-    partial: '⚠️ Частично (с предупреждениями)',
+    partial: isAiQuotaPaused
+      ? '⚠️ Сбор завершён, AI-анализ приостановлен (квоты ИИ)'
+      : '⚠️ Частично (с предупреждениями)',
     failed: '❌ Ошибка'
   };
   const statusLabel = statusIcons[run.status] ?? run.status;
@@ -278,17 +289,29 @@ export function formatLastRunHtml(run: TaskRunRecord | null): string {
   ];
 
   if (run.errorSummary) {
-    lines.push('', `<b>Ошибки:</b> <code>${escapeTelegramHtml(run.errorSummary)}</code>`);
+    const errorBlockLabel = run.errorsCount === 0 || isAiQuotaPaused ? 'Предупреждение:' : 'Ошибки:';
+    lines.push('', `<b>${errorBlockLabel}</b> <code>${escapeTelegramHtml(run.errorSummary)}</code>`);
   }
 
   return lines.join('\n');
 }
 
 export function formatSearchSummaryHtml(run: TaskRunRecord): string {
+  const isAiQuotaPaused =
+    run.status === 'partial' &&
+    Boolean(
+      run.errorSummary &&
+        (run.errorSummary.includes('приостановлен') ||
+          run.errorSummary.includes('квот') ||
+          run.errorSummary.includes('провайдер'))
+    );
+
   const statusIcons: Record<string, string> = {
     running: '⏳ Выполняется',
     completed: '✅ Успешно',
-    partial: '⚠️ Частично (с предупреждениями)',
+    partial: isAiQuotaPaused
+      ? '⚠️ Сбор завершён, AI-анализ приостановлен (квоты ИИ)'
+      : '⚠️ Частично (с предупреждениями)',
     failed: '❌ Ошибка'
   };
   const statusLabel = statusIcons[run.status] ?? run.status;
@@ -311,7 +334,8 @@ export function formatSearchSummaryHtml(run: TaskRunRecord): string {
   ];
 
   if (run.errorSummary) {
-    lines.push('', `<b>Ошибки:</b> <code>${escapeTelegramHtml(run.errorSummary)}</code>`);
+    const errorBlockLabel = run.errorsCount === 0 || isAiQuotaPaused ? 'Предупреждение:' : 'Ошибки:';
+    lines.push('', `<b>${errorBlockLabel}</b> <code>${escapeTelegramHtml(run.errorSummary)}</code>`);
   }
 
   lines.push('', 'Нажмите <b>💼 Вакансии</b>, чтобы просмотреть результаты.');

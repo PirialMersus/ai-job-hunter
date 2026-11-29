@@ -153,6 +153,9 @@ export class AiRouter {
       }
     }
 
-    throw new AllAiProvidersUnavailableError(providerErrors, !nonQuotaErrorOccurred.value);
+    const hasQuotaOrAuthExhaustion =
+      this.exhaustedForRun.size > 0 || !nonQuotaErrorOccurred.value;
+
+    throw new AllAiProvidersUnavailableError(providerErrors, hasQuotaOrAuthExhaustion);
   }
 }

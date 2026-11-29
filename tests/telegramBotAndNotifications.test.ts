@@ -14,6 +14,8 @@ import {
 } from '../src/providers/telegram/telegramClient.js';
 import {
   formatDailyDigestHtml,
+  formatLastRunHtml,
+  formatSearchSummaryHtml,
   formatVacancyCardHtml
 } from '../src/providers/telegram/telegramFormatter.js';
 import {
@@ -476,6 +478,35 @@ describe('Telegram bot handler, authorization, feedback, and cover letter drafts
     assert.equal(recovered?.id, staleRunId);
     assert.equal(recovered?.status, 'failed');
     assert.match(String(recovered?.errorSummary ?? ''), /Аварийное завершение/);
+
+    const quotaPausedRunId = await repository.acquireRunLock('collector_and_ai', 900);
+    assert.ok(quotaPausedRunId !== null);
+    await repository.finishRunLock('collector_and_ai', quotaPausedRunId, {
+      status: 'partial',
+      jobsDiscovered: 374,
+      jobsQueued: 40,
+      jobsAnalyzed: 0,
+      notificationsSent: 0,
+      sourcesCount: 5,
+      jobsFilteredIn: 40,
+      errorsCount: 0,
+      errorSummary:
+        'Сбор завершён успешно. AI-анализ приостановлен: исчерпан лимит квот или недоступны провайдеры ИИ. Оставшиеся вакансии сохранены в очереди.'
+    });
+
+    const quotaRunRecord = await repository.getTaskRunById(quotaPausedRunId);
+    assert.ok(quotaRunRecord !== null);
+    const formattedLastRun = formatLastRunHtml(quotaRunRecord);
+    assert.match(formattedLastRun, /Сбор завершён, AI-анализ приостановлен \(квоты ИИ\)/);
+    assert.match(formattedLastRun, /Количество ошибок: <b>0<\/b>/);
+    assert.match(formattedLastRun, /<b>Предупреждение:<\/b>/);
+    assert.ok(!formattedLastRun.includes('<b>Ошибки:</b>'));
+
+    const formattedSearchSummary = formatSearchSummaryHtml(quotaRunRecord);
+    assert.match(formattedSearchSummary, /Сбор завершён, AI-анализ приостановлен \(квоты ИИ\)/);
+    assert.match(formattedSearchSummary, /Количество ошибок: <b>0<\/b>/);
+    assert.match(formattedSearchSummary, /<b>Предупреждение:<\/b>/);
+    assert.ok(!formattedSearchSummary.includes('<b>Ошибки:</b>'));
   });
 
   it('paginates vacancy list with 5 items per page, supports filters, and opens detailed vacancy card', async () => {

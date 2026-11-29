@@ -68,11 +68,19 @@ function stripCodeFences(rawText: string): string {
     return fenceMatch[1].trim();
   }
   const firstBrace = trimmed.indexOf('{');
-  const lastBrace = trimmed.lastIndexOf('}');
-  if (firstBrace !== -1 && lastBrace > firstBrace) {
-    return trimmed.slice(firstBrace, lastBrace + 1).trim();
+  if (firstBrace === -1) {
+    return trimmed;
   }
-  return trimmed;
+  const fromFirstBrace = trimmed.slice(firstBrace);
+  const lastBrace = fromFirstBrace.lastIndexOf('}');
+  if (lastBrace !== -1) {
+    const afterLastBrace = fromFirstBrace.slice(lastBrace + 1).trim();
+    const hasJsonSyntaxAfterLastBrace = /["\[\]{}:,]/.test(afterLastBrace);
+    if (!hasJsonSyntaxAfterLastBrace) {
+      return fromFirstBrace.slice(0, lastBrace + 1).trim();
+    }
+  }
+  return fromFirstBrace.trim();
 }
 
 function assertRecord(value: unknown, label: string): Record<string, unknown> {
@@ -153,6 +161,60 @@ function parseOptionalNumber(value: unknown, fieldName: string): number | null {
   return value;
 }
 
+function attemptRepairTruncatedJson(jsonString: string): string {
+  const trimmed = jsonString.trim();
+  if (trimmed.length === 0) {
+    return trimmed;
+  }
+  let inStringLiteral = false;
+  let isEscapedCharacter = false;
+  const bracketStack: string[] = [];
+
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const character = trimmed[index];
+    if (isEscapedCharacter) {
+      isEscapedCharacter = false;
+      continue;
+    }
+    if (character === '\\') {
+      isEscapedCharacter = true;
+      continue;
+    }
+    if (character === '"') {
+      inStringLiteral = !inStringLiteral;
+      continue;
+    }
+    if (!inStringLiteral) {
+      if (character === '{' || character === '[') {
+        bracketStack.push(character);
+      } else if (character === '}') {
+        if (bracketStack.length > 0 && bracketStack[bracketStack.length - 1] === '{') {
+          bracketStack.pop();
+        }
+      } else if (character === ']') {
+        if (bracketStack.length > 0 && bracketStack[bracketStack.length - 1] === '[') {
+          bracketStack.pop();
+        }
+      }
+    }
+  }
+
+  let repairedString = trimmed;
+  if (inStringLiteral) {
+    repairedString += '"';
+  }
+  repairedString = repairedString.replace(/,\s*$/, '');
+  while (bracketStack.length > 0) {
+    const openBracket = bracketStack.pop();
+    if (openBracket === '{') {
+      repairedString += '}';
+    } else if (openBracket === '[') {
+      repairedString += ']';
+    }
+  }
+  return repairedString;
+}
+
 export function parseAndValidateAiAnalysis(
   rawResponseText: string,
   input: AiAnalysisInput,
@@ -168,8 +230,13 @@ export function parseAndValidateAiAnalysis(
     try {
       parsed = JSON.parse(withoutTrailingCommas);
     } catch {
-      const message = initialError instanceof Error ? initialError.message : String(initialError);
-      throw new AiResponseValidationError(`Malformed JSON from ${providerName}: ${message}`);
+      try {
+        const repairedText = attemptRepairTruncatedJson(withoutTrailingCommas);
+        parsed = JSON.parse(repairedText);
+      } catch {
+        const message = initialError instanceof Error ? initialError.message : String(initialError);
+        throw new AiResponseValidationError(`Malformed JSON from ${providerName}: ${message}`);
+      }
     }
   }
 

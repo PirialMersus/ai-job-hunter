@@ -289,9 +289,12 @@ export async function runCollectorPipeline(options: {
         }
       } catch (aiError) {
         const message = aiError instanceof Error ? aiError.message : String(aiError);
-        if (aiError instanceof AllAiProvidersUnavailableError && aiError.isQuotaOrAuthExhaustion) {
+        if (aiError instanceof AllAiProvidersUnavailableError) {
           result.stoppedDueToQuotaExhaustion = true;
           runStatus = 'partial';
+          const pauseExplanation =
+            'Сбор завершён успешно. AI-анализ приостановлен: исчерпан лимит квот или недоступны провайдеры ИИ. Оставшиеся вакансии сохранены в очереди.';
+          errorsSummary.push(pauseExplanation);
           await apiClient.retryOrFailQueueItem({
             queueItemId: item.id,
             mode: 'retry',
@@ -308,6 +311,8 @@ export async function runCollectorPipeline(options: {
           break;
         }
 
+        result.errorsCount += 1;
+        errorsSummary.push(`Вакансия #${item.jobId}: ${message}`);
         if (item.attempts >= item.maxAttempts) {
           await apiClient.retryOrFailQueueItem({
             queueItemId: item.id,
