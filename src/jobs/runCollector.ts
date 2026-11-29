@@ -208,11 +208,13 @@ export async function runCollectorPipeline(options: {
       new AiRouter([
         new GeminiProvider({
           apiKey: env.GEMINI_API_KEY,
-          modelName: env.GEMINI_MODEL || 'gemini-2.5-flash'
+          modelName: env.GEMINI_MODEL || 'gemini-2.5-flash',
+          timeoutMs: 45000
         }),
         new GroqProvider({
           apiKey: env.GROQ_API_KEY,
-          modelName: env.GROQ_MODEL || 'llama-3.3-70b-versatile'
+          modelName: env.GROQ_MODEL || 'openai/gpt-oss-20b',
+          timeoutMs: 30000
         }),
         new OpenRouterProvider({
           apiKey: env.OPENROUTER_API_KEY,
