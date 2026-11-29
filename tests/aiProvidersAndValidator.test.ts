@@ -155,4 +155,52 @@ describe('aiAnalysisValidator and AI providers', () => {
       /allows only free models/
     );
   });
+
+  it('sends Groq request without response_format, extracts JSON from prose, and rejects invalid Groq JSON', async () => {
+    const input = createSampleAiInput();
+    const validJson = createValidAiJsonString();
+    let capturedRequestBody: Record<string, unknown> = {};
+
+    const groqProse = new GroqProvider({
+      apiKey: 'test-groq-key',
+      modelName: 'openai/gpt-oss-20b',
+      fetchFn: (async (_url, init) => {
+        capturedRequestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: `Here is the structured analysis:\n${validJson}\nDone.`
+                }
+              }
+            ]
+          }),
+          { status: 200 }
+        );
+      }) as typeof fetch
+    });
+
+    const parsed = await groqProse.analyzeVacancy(input);
+    assert.equal(capturedRequestBody['response_format'], undefined);
+    assert.equal(parsed.aiProviderUsed, 'groq:openai/gpt-oss-20b');
+    assert.equal(parsed.skillsMatchScore, 90);
+
+    const groqBrokenJson = new GroqProvider({
+      apiKey: 'test-groq-key',
+      modelName: 'openai/gpt-oss-20b',
+      fetchFn: (async () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: 'Sorry, I could not format this as JSON {broken' } }]
+          }),
+          { status: 200 }
+        )) as typeof fetch
+    });
+
+    await assert.rejects(
+      () => groqBrokenJson.analyzeVacancy(input),
+      (err: unknown) => err instanceof AiProviderError && err.kind === 'invalid_response'
+    );
+  });
 });

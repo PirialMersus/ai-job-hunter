@@ -277,7 +277,7 @@ export async function runCollectorPipeline(options: {
         }
       } catch (aiError) {
         const message = aiError instanceof Error ? aiError.message : String(aiError);
-        if (aiError instanceof AllAiProvidersUnavailableError) {
+        if (aiError instanceof AllAiProvidersUnavailableError && aiError.isQuotaOrAuthExhaustion) {
           result.stoppedDueToQuotaExhaustion = true;
           runStatus = 'partial';
           await apiClient.retryOrFailQueueItem({

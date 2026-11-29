@@ -436,4 +436,83 @@ describe('AiRouter and persistent analysisProcessor', () => {
     assert.equal(geminiCalls, 1);
     assert.equal(groqCalls, 3);
   });
+
+  it('continues processing remaining batch items when one vacancy fails with invalid_response', async () => {
+    const db = new InMemoryD1Database();
+    const repository = new D1JobRepository(db);
+
+    await collectJobsFromSources(
+      [
+        {
+          sourceId: 'src-batch',
+          sourceName: 'BatchSource',
+          sourceType: 'api',
+          async fetchLatestJobs() {
+            return [
+              {
+                sourceId: 'src-batch',
+                sourceName: 'BatchSource',
+                externalId: 'bad-1',
+                originalUrl: 'https://example.com/bad-1',
+                title: 'React Developer Bad',
+                company: 'BadCo',
+                rawDescription: 'React TypeScript',
+                location: 'Remote',
+                workFormatHint: 'remote',
+                employmentTypeHint: 'full_time',
+                salaryTextHint: null,
+                publishedAt: null
+              },
+              {
+                sourceId: 'src-batch',
+                sourceName: 'BatchSource',
+                externalId: 'good-2',
+                originalUrl: 'https://example.com/good-2',
+                title: 'React Developer Good',
+                company: 'GoodCo',
+                rawDescription: 'React TypeScript',
+                location: 'Remote',
+                workFormatHint: 'remote',
+                employmentTypeHint: 'full_time',
+                salaryTextHint: null,
+                publishedAt: null
+              }
+            ];
+          }
+        }
+      ],
+      repository
+    );
+
+    const selectiveGroq: AiAnalysisProvider = {
+      providerName: 'groq',
+      isEnabled: () => true,
+      isConfigured: () => true,
+      async analyzeVacancy(input: AiAnalysisInput): Promise<StructuredJobAnalysis> {
+        if (input.job.company === 'BadCo') {
+          throw new AiProviderError({
+            providerName: 'groq',
+            kind: 'invalid_response',
+            message: 'Malformed JSON for BadCo',
+            retryableOnSameProvider: false,
+            fallbackToNextProvider: true
+          });
+        }
+        return parseAndValidateAiAnalysis(createValidAiJsonString(), input, 'groq');
+      }
+    };
+
+    const router = new AiRouter(
+      [
+        createMockFailingProvider('gemini', 'rate_limit'),
+        selectiveGroq
+      ],
+      { maxRetriesPerProvider: 0, baseBackoffMs: 0 }
+    );
+
+    const summary = await processAnalysisQueueBatch(repository, router, { batchSize: 5 });
+    assert.equal(summary.stoppedDueToQuotaExhaustion, false);
+    assert.equal(summary.analyzedCount, 1);
+    assert.equal(summary.rescheduledCount, 1);
+  });
 });

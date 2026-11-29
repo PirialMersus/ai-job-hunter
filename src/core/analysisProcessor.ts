@@ -91,7 +91,7 @@ export async function processAnalysisQueueBatch(
       const errorMessage = error instanceof Error ? error.message : String(error);
       summary.errors.push({ jobId: job.id, message: errorMessage });
 
-      if (error instanceof AllAiProvidersUnavailableError) {
+      if (error instanceof AllAiProvidersUnavailableError && error.isQuotaOrAuthExhaustion) {
         summary.stoppedDueToQuotaExhaustion = true;
         await repository.scheduleRetry(item.id, errorMessage, quotaDelaySeconds);
         summary.rescheduledCount += 1;

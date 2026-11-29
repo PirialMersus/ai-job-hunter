@@ -63,8 +63,16 @@ const VALID_RECOMMENDATIONS: readonly OverallRecommendation[] = [
 
 function stripCodeFences(rawText: string): string {
   const trimmed = rawText.trim();
-  const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  return fenceMatch?.[1] ? fenceMatch[1].trim() : trimmed;
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fenceMatch?.[1]) {
+    return fenceMatch[1].trim();
+  }
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1).trim();
+  }
+  return trimmed;
 }
 
 function assertRecord(value: unknown, label: string): Record<string, unknown> {

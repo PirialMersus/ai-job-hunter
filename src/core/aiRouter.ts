@@ -4,12 +4,17 @@ import { AiProviderError } from '../providers/ai/aiErrors.js';
 
 export class AllAiProvidersUnavailableError extends Error {
   readonly providerErrors: Array<{ providerName: string; message: string }>;
+  readonly isQuotaOrAuthExhaustion: boolean;
 
-  constructor(providerErrors: Array<{ providerName: string; message: string }>) {
+  constructor(
+    providerErrors: Array<{ providerName: string; message: string }>,
+    isQuotaOrAuthExhaustion = true
+  ) {
     const summary = providerErrors.map((item) => `${item.providerName}: ${item.message}`).join('; ');
     super(`All AI providers unavailable or exhausted: ${summary}`);
     this.name = 'AllAiProvidersUnavailableError';
     this.providerErrors = providerErrors;
+    this.isQuotaOrAuthExhaustion = isQuotaOrAuthExhaustion;
   }
 }
 
@@ -53,6 +58,7 @@ export class AiRouter {
   async analyzeVacancy(input: AiAnalysisInput): Promise<StructuredJobAnalysis> {
     const visitedProviders = new Set<string>();
     const providerErrors: Array<{ providerName: string; message: string }> = [];
+    const nonQuotaErrorOccurred = { value: false };
     const rateLimitedRetryableProviders: Array<{
       provider: AiAnalysisProvider;
       error: AiProviderError;
@@ -94,6 +100,8 @@ export class AiRouter {
             (aiError.kind === 'rate_limit' && aiError.quotaScope === 'daily_quota')
           ) {
             this.exhaustedForRun.add(provider.providerName);
+          } else if (aiError.kind !== 'rate_limit' && aiError.kind !== 'not_configured') {
+            nonQuotaErrorOccurred.value = true;
           }
 
           if (aiError.kind === 'rate_limit' && aiError.quotaScope === 'rpm_or_tpm') {
@@ -145,6 +153,6 @@ export class AiRouter {
       }
     }
 
-    throw new AllAiProvidersUnavailableError(providerErrors);
+    throw new AllAiProvidersUnavailableError(providerErrors, !nonQuotaErrorOccurred.value);
   }
 }
