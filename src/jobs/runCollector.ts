@@ -128,71 +128,78 @@ export async function runCollectorPipeline(options: {
 
   let runStatus: 'completed' | 'partial' | 'failed' = 'completed';
   const errorsSummary: string[] = [];
+  const skipCollection = (env.SKIP_COLLECTION ?? '').trim().toLowerCase() === 'true';
+  const interItemDelayMs = Math.max(
+    0,
+    Number.parseInt(env.AI_INTER_ITEM_DELAY_MS ?? '4000', 10) || 0
+  );
 
   try {
-    const sources = options.sources ?? buildConfiguredSources(env);
-    const suppressedPatterns = await apiClient.getSuppressedPatterns();
+    if (!skipCollection) {
+      const sources = options.sources ?? buildConfiguredSources(env);
+      const suppressedPatterns = await apiClient.getSuppressedPatterns();
 
-    for (const source of sources) {
-      try {
-        const rawJobs = await source.fetchLatestJobs();
-        result.jobsDiscovered += rawJobs.length;
+      for (const source of sources) {
+        try {
+          const rawJobs = await source.fetchLatestJobs();
+          result.jobsDiscovered += rawJobs.length;
 
-        const acceptedBatch = [];
-        for (const job of rawJobs) {
-          const decision = evaluateVacancyPreFilter(job, suppressedPatterns);
-          if (!decision.accepted) {
-            continue;
+          const acceptedBatch = [];
+          for (const job of rawJobs) {
+            const decision = evaluateVacancyPreFilter(job, suppressedPatterns);
+            if (!decision.accepted) {
+              continue;
+            }
+            const canonicalUrl = normalizeJobUrl(job.originalUrl);
+            const dedupeHash = computeJobDedupeHash(job.company, job.title, canonicalUrl);
+            const contentHash = computeJobContentHash({
+              title: job.title,
+              company: job.company,
+              rawDescription: job.rawDescription,
+              location: job.location,
+              salaryTextHint: job.salaryTextHint
+            });
+            const contacts = extractPublicContactsFromVacancy(job.rawDescription, canonicalUrl);
+            acceptedBatch.push({
+              dedupeHash,
+              canonicalUrl,
+              contentHash,
+              job,
+              priority: decision.priority,
+              matchedCategoryLabel: decision.matchedCategoryLabel,
+              prefilterScore: decision.prefilterScore,
+              contacts
+            });
           }
-          const canonicalUrl = normalizeJobUrl(job.originalUrl);
-          const dedupeHash = computeJobDedupeHash(job.company, job.title, canonicalUrl);
-          const contentHash = computeJobContentHash({
-            title: job.title,
-            company: job.company,
-            rawDescription: job.rawDescription,
-            location: job.location,
-            salaryTextHint: job.salaryTextHint
+
+          for (let offset = 0; offset < acceptedBatch.length; offset += 15) {
+            const chunk = acceptedBatch.slice(offset, offset + 15);
+            const ingestRes = await apiClient.ingestJobsBatch(chunk);
+            result.jobsIngestedNew += ingestRes.inserted;
+            result.jobsUpdated += ingestRes.updated;
+          }
+
+          await apiClient.reportSourceStatus({
+            id: source.sourceId,
+            name: source.sourceName,
+            sourceType: source.sourceType,
+            endpointOrToken: source.sourceId,
+            success: true
           });
-          const contacts = extractPublicContactsFromVacancy(job.rawDescription, canonicalUrl);
-          acceptedBatch.push({
-            dedupeHash,
-            canonicalUrl,
-            contentHash,
-            job,
-            priority: decision.priority,
-            matchedCategoryLabel: decision.matchedCategoryLabel,
-            prefilterScore: decision.prefilterScore,
-            contacts
+        } catch (sourceError) {
+          result.sourceFailures += 1;
+          runStatus = 'partial';
+          const message = sourceError instanceof Error ? sourceError.message : String(sourceError);
+          errorsSummary.push(`${source.sourceId}: ${message}`);
+          await apiClient.reportSourceStatus({
+            id: source.sourceId,
+            name: source.sourceName,
+            sourceType: source.sourceType,
+            endpointOrToken: source.sourceId,
+            success: false,
+            errorMessage: message
           });
         }
-
-        for (let offset = 0; offset < acceptedBatch.length; offset += 15) {
-          const chunk = acceptedBatch.slice(offset, offset + 15);
-          const ingestRes = await apiClient.ingestJobsBatch(chunk);
-          result.jobsIngestedNew += ingestRes.inserted;
-          result.jobsUpdated += ingestRes.updated;
-        }
-
-        await apiClient.reportSourceStatus({
-          id: source.sourceId,
-          name: source.sourceName,
-          sourceType: source.sourceType,
-          endpointOrToken: source.sourceId,
-          success: true
-        });
-      } catch (sourceError) {
-        result.sourceFailures += 1;
-        runStatus = 'partial';
-        const message = sourceError instanceof Error ? sourceError.message : String(sourceError);
-        errorsSummary.push(`${source.sourceId}: ${message}`);
-        await apiClient.reportSourceStatus({
-          id: source.sourceId,
-          name: source.sourceName,
-          sourceType: source.sourceType,
-          endpointOrToken: source.sourceId,
-          success: false,
-          errorMessage: message
-        });
       }
     }
 
@@ -263,6 +270,9 @@ export async function runCollectorPipeline(options: {
           analysis
         });
         result.jobsAnalyzed += 1;
+        if (interItemDelayMs > 0 && index < claimed.items.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, interItemDelayMs));
+        }
       } catch (aiError) {
         const message = aiError instanceof Error ? aiError.message : String(aiError);
         if (aiError instanceof AllAiProvidersUnavailableError) {

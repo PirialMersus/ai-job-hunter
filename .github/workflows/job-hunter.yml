@@ -2,6 +2,17 @@ name: AI Job Hunter Collector
 
 on:
   workflow_dispatch:
+    inputs:
+      skip_collection:
+        description: 'Skip job collection and process only existing analysis_queue'
+        required: false
+        default: 'false'
+        type: string
+      batch_size:
+        description: 'Max queued jobs to analyze in this run (1-30)'
+        required: false
+        default: '10'
+        type: string
   schedule:
     - cron: '17 5 * * *'
 
@@ -39,7 +50,9 @@ jobs:
           GROQ_MODEL: ${{ vars.GROQ_MODEL || 'llama-3.3-70b-versatile' }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || 'openrouter/free' }}
-          AI_BATCH_SIZE: ${{ vars.AI_BATCH_SIZE || '10' }}
+          AI_BATCH_SIZE: ${{ inputs.batch_size || vars.AI_BATCH_SIZE || '10' }}
+          SKIP_COLLECTION: ${{ inputs.skip_collection || 'false' }}
+          AI_INTER_ITEM_DELAY_MS: ${{ vars.AI_INTER_ITEM_DELAY_MS || '4000' }}
           GREENHOUSE_BOARDS: ${{ vars.GREENHOUSE_BOARDS || '' }}
           LEVER_BOARDS: ${{ vars.LEVER_BOARDS || '' }}
         run: node dist/src/jobs/runCollector.js

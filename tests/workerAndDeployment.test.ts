@@ -179,7 +179,7 @@ describe('Cloudflare Worker routes, Telegram webhook, Internal API, and Cron', (
     const aiRouter = new AiRouter([aiProvider], { maxRetriesPerProvider: 0, baseBackoffMs: 0 });
 
     const firstRun = await runCollectorPipeline({
-      env: {},
+      env: { AI_INTER_ITEM_DELAY_MS: '0' },
       apiClient,
       sources: [source],
       aiRouter
@@ -191,15 +191,16 @@ describe('Cloudflare Worker routes, Telegram webhook, Internal API, and Cron', (
     assert.equal(firstRun.notificationsSent, 1);
 
     const secondRun = await runCollectorPipeline({
-      env: {},
+      env: { AI_INTER_ITEM_DELAY_MS: '0', SKIP_COLLECTION: 'true' },
       apiClient,
       sources: [source],
       aiRouter
     });
 
     assert.equal(secondRun.lockAcquired, true);
+    assert.equal(secondRun.jobsDiscovered, 0);
     assert.equal(secondRun.jobsIngestedNew, 0);
-    assert.equal(secondRun.jobsUpdated, 1);
+    assert.equal(secondRun.jobsUpdated, 0);
     assert.equal(secondRun.jobsAnalyzed, 0);
     assert.equal(secondRun.notificationsSent, 0);
 
