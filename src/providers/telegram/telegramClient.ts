@@ -231,6 +231,26 @@ export class TelegramClient {
     return results;
   }
 
+  async editMessageText(
+    chatId: string | number,
+    messageId: number,
+    text: string,
+    options: {
+      parseMode?: 'HTML' | 'MarkdownV2';
+      replyMarkup?: InlineKeyboardMarkup;
+      disableWebPagePreview?: boolean;
+    } = {}
+  ): Promise<void> {
+    await this.callMethod('editMessageText', {
+      chat_id: chatId,
+      message_id: messageId,
+      text,
+      parse_mode: options.parseMode ?? 'HTML',
+      reply_markup: options.replyMarkup ?? { inline_keyboard: [] },
+      disable_web_page_preview: options.disableWebPagePreview ?? true
+    });
+  }
+
   async editMessageReplyMarkup(
     chatId: string | number,
     messageId: number,

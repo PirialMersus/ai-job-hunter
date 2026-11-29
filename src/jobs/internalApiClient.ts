@@ -108,6 +108,9 @@ export class WorkerInternalApiClient {
     jobsQueued: number;
     jobsAnalyzed: number;
     notificationsSent: number;
+    sourcesCount?: number;
+    jobsFilteredIn?: number;
+    errorsCount?: number;
     errorSummary: string | null;
   }): Promise<void> {
     await this.requestJson('POST', '/internal/runs/finish', params);

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { resolve } from 'node:path';
 import type {
@@ -63,11 +63,14 @@ export class InMemoryD1Database implements D1DatabaseLike {
 
   constructor() {
     this.rawDatabase = new DatabaseSync(':memory:');
-    const migrationSql = readFileSync(
-      resolve(process.cwd(), 'migrations/0001_initial_schema.sql'),
-      'utf8'
-    );
-    this.rawDatabase.exec(migrationSql);
+    const migrationsDir = resolve(process.cwd(), 'migrations');
+    const sqlFiles = readdirSync(migrationsDir)
+      .filter((file) => file.endsWith('.sql'))
+      .sort();
+    for (const file of sqlFiles) {
+      const sql = readFileSync(resolve(migrationsDir, file), 'utf8');
+      this.rawDatabase.exec(sql);
+    }
   }
 
   prepare(query: string): D1PreparedStatementLike {

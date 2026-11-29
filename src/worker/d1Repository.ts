@@ -11,6 +11,7 @@ import type {
   JobPriority,
   JobStatus,
   NotificationSettings,
+  PaginatedVacanciesResult,
   PriorityRank,
   PublicContacts,
   QueueItemStatus,
@@ -22,6 +23,8 @@ import type {
   SuppressedPattern,
   SystemStatsSummary,
   SystemStatusSummary,
+  TaskRunRecord,
+  VacancyFilter,
   WorkFormat
 } from '../domain/types.js';
 
@@ -778,6 +781,75 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
       .filter((item): item is AnalyzedJobView => item !== null);
   }
 
+  async getVacanciesPage(
+    filter: VacancyFilter = 'all',
+    page = 1,
+    pageSize = 5
+  ): Promise<PaginatedVacanciesResult> {
+    let whereCondition: string;
+
+    if (filter === 'saved') {
+      whereCondition = `WHERE ai_analysis_json IS NOT NULL AND (status = 'saved' OR id IN (SELECT job_id FROM job_feedback WHERE action = 'save'))`;
+    } else if (filter === 'new') {
+      whereCondition = `WHERE ai_analysis_json IS NOT NULL AND status != 'dismissed' AND id NOT IN (SELECT job_id FROM job_feedback)`;
+    } else if (filter === 'strong_match') {
+      whereCondition = `WHERE ai_analysis_json IS NOT NULL AND status != 'dismissed' AND json_extract(ai_analysis_json, '$.overallRecommendation') = 'strong_match'`;
+    } else if (filter === 'worth_applying') {
+      whereCondition = `WHERE ai_analysis_json IS NOT NULL AND status != 'dismissed' AND json_extract(ai_analysis_json, '$.overallRecommendation') = 'worth_applying'`;
+    } else {
+      whereCondition = `WHERE ai_analysis_json IS NOT NULL AND status != 'dismissed'`;
+    }
+
+    const countRow = await this.database
+      .prepare(`SELECT COUNT(*) as total FROM jobs ${whereCondition}`)
+      .first<{ total: number }>();
+
+    const totalCount = countRow?.total ?? 0;
+    const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+    const targetPage = Math.min(Math.max(1, page), totalPages);
+    const offset = (targetPage - 1) * pageSize;
+
+    const rows = await this.database
+      .prepare(
+        `SELECT id, title, company, source_id, original_url, canonical_url,
+                category_priority, status, discovered_at, analyzed_at,
+                contacts_json, ai_analysis_json, cover_letter_draft
+         FROM jobs
+         ${whereCondition}
+         ORDER BY analyzed_at DESC, discovered_at DESC
+         LIMIT ? OFFSET ?`
+      )
+      .bind(pageSize, offset)
+      .all<{
+        id: string;
+        title: string;
+        company: string;
+        source_id: string;
+        original_url: string;
+        canonical_url: string;
+        category_priority: JobPriority;
+        status: JobStatus;
+        discovered_at: string;
+        analyzed_at: string | null;
+        contacts_json: string | null;
+        ai_analysis_json: string;
+        cover_letter_draft: string | null;
+      }>();
+
+    const items = rows.results
+      .map((row) => this.mapAnalyzedRow(row))
+      .filter((item): item is AnalyzedJobView => item !== null);
+
+    return {
+      items,
+      totalCount,
+      page: targetPage,
+      pageSize,
+      totalPages,
+      filter
+    };
+  }
+
   async getPendingInstantAlertJobs(settings: NotificationSettings): Promise<AnalyzedJobView[]> {
     if (!settings.instantAlertsEnabled) {
       return [];
@@ -1101,6 +1173,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
   }
 
   async acquireRunLock(lockKey: string, ttlSeconds = 900): Promise<string | null> {
+    await this.expireStaleTaskRuns(Math.ceil(ttlSeconds / 60));
     const settingKey = `run_lock_${lockKey}`;
     const existing = await this.getSetting(settingKey);
     const nowMs = Date.now();
@@ -1143,9 +1216,12 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
       jobsQueued: number;
       jobsAnalyzed: number;
       notificationsSent: number;
+      sourcesCount?: number;
+      jobsFilteredIn?: number;
+      errorsCount?: number;
       errorSummary: string | null;
     }
-  ): Promise<void> {
+  ): Promise<TaskRunRecord | null> {
     await this.database
       .prepare(
         `UPDATE task_runs
@@ -1154,6 +1230,9 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
              jobs_queued = ?,
              jobs_analyzed = ?,
              notifications_sent = ?,
+             sources_count = ?,
+             jobs_filtered_in = ?,
+             errors_count = ?,
              error_summary = ?,
              finished_at = datetime('now')
          WHERE id = ?`
@@ -1164,6 +1243,9 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
         params.jobsQueued,
         params.jobsAnalyzed,
         params.notificationsSent,
+        params.sourcesCount ?? 0,
+        params.jobsFilteredIn ?? 0,
+        params.errorsCount ?? 0,
         params.errorSummary,
         runId
       )
@@ -1181,8 +1263,115 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
             .run();
         }
       } catch {
-        return;
       }
     }
+
+    return await this.getTaskRunById(runId);
+  }
+
+  async getTaskRunById(runId: string): Promise<TaskRunRecord | null> {
+    const row = await this.database
+      .prepare(
+        `SELECT id, run_type, status, jobs_discovered, jobs_queued, jobs_analyzed,
+                notifications_sent, sources_count, jobs_filtered_in, errors_count,
+                error_summary, started_at, finished_at
+         FROM task_runs
+         WHERE id = ?`
+      )
+      .bind(runId)
+      .first<{
+        id: string;
+        run_type: string;
+        status: string;
+        jobs_discovered: number;
+        jobs_queued: number;
+        jobs_analyzed: number;
+        notifications_sent: number;
+        sources_count: number;
+        jobs_filtered_in: number;
+        errors_count: number;
+        error_summary: string | null;
+        started_at: string;
+        finished_at: string | null;
+      }>();
+
+    return row ? this.mapTaskRunRow(row) : null;
+  }
+
+  async getLastTaskRun(): Promise<TaskRunRecord | null> {
+    await this.expireStaleTaskRuns(20);
+    const row = await this.database
+      .prepare(
+        `SELECT id, run_type, status, jobs_discovered, jobs_queued, jobs_analyzed,
+                notifications_sent, sources_count, jobs_filtered_in, errors_count,
+                error_summary, started_at, finished_at
+         FROM task_runs
+         ORDER BY started_at DESC
+         LIMIT 1`
+      )
+      .first<{
+        id: string;
+        run_type: string;
+        status: string;
+        jobs_discovered: number;
+        jobs_queued: number;
+        jobs_analyzed: number;
+        notifications_sent: number;
+        sources_count: number;
+        jobs_filtered_in: number;
+        errors_count: number;
+        error_summary: string | null;
+        started_at: string;
+        finished_at: string | null;
+      }>();
+
+    return row ? this.mapTaskRunRow(row) : null;
+  }
+
+  async expireStaleTaskRuns(timeoutMinutes = 20): Promise<number> {
+    const thresholdTimestamp = Math.floor(Date.now() / 1000) - timeoutMinutes * 60;
+    const result = await this.database
+      .prepare(
+        `UPDATE task_runs
+         SET status = 'failed',
+             finished_at = datetime('now'),
+             error_summary = 'Аварийное завершение (превышен таймаут выполнения)'
+         WHERE status = 'running' AND strftime('%s', started_at) < ?`
+      )
+      .bind(String(thresholdTimestamp))
+      .run();
+    return result.meta?.changes ?? 0;
+  }
+
+  private mapTaskRunRow(row: {
+    id: string;
+    run_type: string;
+    status: string;
+    jobs_discovered: number;
+    jobs_queued: number;
+    jobs_analyzed: number;
+    notifications_sent: number;
+    sources_count?: number;
+    jobs_filtered_in?: number;
+    errors_count?: number;
+    error_summary: string | null;
+    started_at: string;
+    finished_at: string | null;
+  }): TaskRunRecord {
+    return {
+      id: row.id,
+      runType: row.run_type,
+      status: row.status as TaskRunRecord['status'],
+      jobsDiscovered: row.jobs_discovered ?? 0,
+      jobsQueued: row.jobs_queued ?? 0,
+      jobsFilteredIn: row.jobs_filtered_in ?? 0,
+      jobsAnalyzed: row.jobs_analyzed ?? 0,
+      notificationsSent: row.notifications_sent ?? 0,
+      sourcesCount: row.sources_count ?? 0,
+      errorsCount: row.errors_count ?? 0,
+      errorSummary: row.error_summary ?? null,
+      startedAt: row.started_at,
+      finishedAt: row.finished_at ?? null
+    };
   }
 }

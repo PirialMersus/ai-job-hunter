@@ -1,7 +1,9 @@
 import type {
   AnalyzedJobView,
   SystemStatsSummary,
-  SystemStatusSummary
+  SystemStatusSummary,
+  TaskRunRecord,
+  VacancyFilter
 } from '../../domain/types.js';
 
 export function escapeTelegramHtml(text: string): string {
@@ -242,4 +244,124 @@ export function formatStatusHtml(status: SystemStatusSummary): string {
     '<b>Источники:</b>',
     sourceLines
   ].join('\n');
+}
+
+export function formatLastRunHtml(run: TaskRunRecord | null): string {
+  if (!run) {
+    return '<b>📊 Последний поиск</b>\n\nИнформации о запусках пока нет.';
+  }
+
+  const statusIcons: Record<string, string> = {
+    running: '⏳ Выполняется',
+    completed: '✅ Успешно',
+    partial: '⚠️ Частично (с предупреждениями)',
+    failed: '❌ Ошибка'
+  };
+  const statusLabel = statusIcons[run.status] ?? run.status;
+  const finishLabel = run.finishedAt ? escapeTelegramHtml(run.finishedAt) : 'ещё выполняется';
+
+  const lines = [
+    '<b>📊 Информация о последнем поиске</b>',
+    '',
+    `<b>ID запуска:</b> <code>${escapeTelegramHtml(run.id)}</code>`,
+    `<b>Статус:</b> ${statusLabel}`,
+    `<b>Время начала:</b> ${escapeTelegramHtml(run.startedAt)}`,
+    `<b>Время завершения:</b> ${finishLabel}`,
+    '',
+    `• Обработано источников: <b>${run.sourcesCount}</b>`,
+    `• Найдено вакансий: <b>${run.jobsDiscovered}</b>`,
+    `• Прошли фильтрацию: <b>${run.jobsFilteredIn}</b>`,
+    `• Новых вакансий: <b>${run.jobsQueued}</b>`,
+    `• Проанализировано ИИ: <b>${run.jobsAnalyzed}</b>`,
+    `• Отправлено уведомлений: <b>${run.notificationsSent}</b>`,
+    `• Количество ошибок: <b>${run.errorsCount}</b>`
+  ];
+
+  if (run.errorSummary) {
+    lines.push('', `<b>Ошибки:</b> <code>${escapeTelegramHtml(run.errorSummary)}</code>`);
+  }
+
+  return lines.join('\n');
+}
+
+export function formatSearchSummaryHtml(run: TaskRunRecord): string {
+  const statusIcons: Record<string, string> = {
+    running: '⏳ Выполняется',
+    completed: '✅ Успешно',
+    partial: '⚠️ Частично (с предупреждениями)',
+    failed: '❌ Ошибка'
+  };
+  const statusLabel = statusIcons[run.status] ?? run.status;
+  const finishLabel = run.finishedAt ? escapeTelegramHtml(run.finishedAt) : '';
+
+  const lines = [
+    '<b>🏁 Поиск вакансий завершён</b>',
+    '',
+    `<b>ID запуска:</b> <code>${escapeTelegramHtml(run.id)}</code>`,
+    `<b>Статус:</b> ${statusLabel}`,
+    `<b>Время:</b> с ${escapeTelegramHtml(run.startedAt)} по ${finishLabel}`,
+    '',
+    `• Обработано источников: <b>${run.sourcesCount}</b>`,
+    `• Найдено вакансий: <b>${run.jobsDiscovered}</b>`,
+    `• Прошли фильтрацию: <b>${run.jobsFilteredIn}</b>`,
+    `• Новых вакансий: <b>${run.jobsQueued}</b>`,
+    `• Проанализировано ИИ: <b>${run.jobsAnalyzed}</b>`,
+    `• Отправлено уведомлений: <b>${run.notificationsSent}</b>`,
+    `• Количество ошибок: <b>${run.errorsCount}</b>`
+  ];
+
+  if (run.errorSummary) {
+    lines.push('', `<b>Ошибки:</b> <code>${escapeTelegramHtml(run.errorSummary)}</code>`);
+  }
+
+  lines.push('', 'Нажмите <b>💼 Вакансии</b>, чтобы просмотреть результаты.');
+  return lines.join('\n');
+}
+
+export function formatVacancyListHtml(
+  items: AnalyzedJobView[],
+  totalCount: number,
+  page: number,
+  totalPages: number,
+  filter: VacancyFilter
+): string {
+  const filterTitles: Record<VacancyFilter, string> = {
+    all: 'Все вакансии',
+    new: 'Новые вакансии',
+    strong_match: 'Отличное совпадение',
+    worth_applying: 'Стоит откликнуться',
+    saved: 'Избранные вакансии'
+  };
+
+  const currentFilterTitle = filterTitles[filter] ?? 'Вакансии';
+
+  if (items.length === 0) {
+    return [
+      `<b>💼 ${currentFilterTitle}</b>`,
+      '',
+      'В этом разделе пока нет подходящих вакансий.',
+      'Используйте фильтры ниже для выбора другой категории.'
+    ].join('\n');
+  }
+
+  const lines = [
+    `<b>💼 ${currentFilterTitle}</b>`,
+    `Страница <b>${page}</b> из <b>${totalPages}</b> (всего: <b>${totalCount}</b>)`,
+    ''
+  ];
+
+  items.forEach((item, index) => {
+    const itemNumber = (page - 1) * 5 + index + 1;
+    const a = item.analysis;
+    const recDisplay = formatRecommendationDisplay(a.overallRecommendation);
+    lines.push(
+      `<b>${itemNumber}. ${escapeTelegramHtml(a.jobTitle)}</b> — ${escapeTelegramHtml(a.company)}`,
+      `   Оценки: Навыки <b>${a.skillsMatchScore}</b> | Шансы <b>${a.hireabilityScore}</b> | ${recDisplay}`,
+      `   Зарплата: ${formatSalaryLine(item)}`,
+      ''
+    );
+  });
+
+  lines.push('<i>Нажмите номер вакансии в кнопках ниже, чтобы открыть её полное описание.</i>');
+  return lines.join('\n');
 }

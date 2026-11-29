@@ -352,26 +352,18 @@ describe('Telegram bot handler, authorization, feedback, and cover letter drafts
   it('shows persistent ReplyKeyboardMarkup after /start and maps all 6 Russian buttons to existing commands', async () => {
     const db = new InMemoryD1Database();
     const repository = new D1JobRepository(db);
-    await seedAnalyzedJob(repository, {
-      idSuffix: 'btn-1',
-      title: 'Frontend React Dev',
-      company: 'BtnCo',
-      priority: 'A',
-      skillsMatchScore: 85,
-      hireabilityScore: 80,
-      jobQualityScore: 75,
-      ukraineEligible: 'eligible'
-    });
-    await seedAnalyzedJob(repository, {
-      idSuffix: 'btn-2',
-      title: 'TypeScript UI Dev',
-      company: 'BtnCo2',
-      priority: 'A',
-      skillsMatchScore: 82,
-      hireabilityScore: 78,
-      jobQualityScore: 75,
-      ukraineEligible: 'eligible'
-    });
+    for (let index = 1; index <= 6; index += 1) {
+      await seedAnalyzedJob(repository, {
+        idSuffix: `btn-${index}`,
+        title: `Frontend React Dev ${index}`,
+        company: `BtnCo${index}`,
+        priority: 'A',
+        skillsMatchScore: 85,
+        hireabilityScore: 80,
+        jobQualityScore: 75,
+        ukraineEligible: 'eligible'
+      });
+    }
 
     const { client, calls } = createMockTelegramClient();
     let manualDispatchCalled = 0;
@@ -396,13 +388,14 @@ describe('Telegram bot handler, authorization, feedback, and cover letter drafts
     };
     assert.equal(startReplyMarkup?.is_persistent, true);
     assert.equal(startReplyMarkup?.resize_keyboard, true);
-    assert.equal(startReplyMarkup?.keyboard?.flat().length, 6);
+    assert.equal(startReplyMarkup?.keyboard?.flat().length, 7);
 
     const buttonToExpectedAction: Array<[string, string]> = [
       ['💼 Вакансии', 'command_recent'],
       ['⭐ Избранное', 'command_saved'],
       ['📊 Статистика', 'command_stats'],
       ['🟢 Состояние', 'command_status'],
+      ['📊 Последний поиск', 'command_last_run'],
       ['🔄 Запустить поиск', 'command_run_now'],
       ['❓ Помощь', 'command_help']
     ];
@@ -424,6 +417,140 @@ describe('Telegram bot handler, authorization, feedback, and cover letter drafts
       recentInlineMarkup?.inline_keyboard?.flat().some((btn) => btn.text === 'Вперёд ➡️'),
       true
     );
+  });
+
+  it('tracks search runs, records metrics, recovers from abnormal termination, and formats /last_run', async () => {
+    const db = new InMemoryD1Database();
+    const repository = new D1JobRepository(db);
+    const { client, calls } = createMockTelegramClient();
+    const bot = new TelegramBotHandler({
+      allowedUserId: '123456',
+      repository,
+      telegramClient: client
+    });
+
+    const runId = await repository.acquireRunLock('collector_and_ai', 900);
+    assert.ok(runId !== null);
+
+    const activeRun = await repository.getTaskRunById(runId);
+    assert.equal(activeRun?.status, 'running');
+
+    await repository.finishRunLock('collector_and_ai', runId, {
+      status: 'completed',
+      jobsDiscovered: 24,
+      jobsQueued: 6,
+      jobsAnalyzed: 5,
+      notificationsSent: 1,
+      sourcesCount: 5,
+      jobsFilteredIn: 10,
+      errorsCount: 0,
+      errorSummary: null
+    });
+
+    const finishedRun = await repository.getLastTaskRun();
+    assert.equal(finishedRun?.status, 'completed');
+    assert.equal(finishedRun?.jobsDiscovered, 24);
+    assert.equal(finishedRun?.sourcesCount, 5);
+    assert.equal(finishedRun?.jobsFilteredIn, 10);
+    assert.equal(finishedRun?.jobsQueued, 6);
+    assert.equal(finishedRun?.jobsAnalyzed, 5);
+
+    await bot.handleUpdate({
+      message: { message_id: 1, from: { id: 123456 }, chat: { id: 123456 }, text: '/last_run' }
+    });
+
+    const lastRunCall = calls.find((c) => c.method === 'sendMessage');
+    assert.match(String(lastRunCall?.body.text ?? ''), /Информация о последнем поиске/);
+    assert.match(String(lastRunCall?.body.text ?? ''), /Обработано источников: <b>5<\/b>/);
+    assert.match(String(lastRunCall?.body.text ?? ''), /Найдено вакансий: <b>24<\/b>/);
+
+    const staleRunId = await repository.acquireRunLock('collector_and_ai', 900);
+    assert.ok(staleRunId !== null);
+
+    db.rawDatabase
+      .prepare("UPDATE task_runs SET started_at = datetime('now', '-25 minutes') WHERE id = ?")
+      .run(staleRunId);
+
+    await repository.expireStaleTaskRuns(20);
+    const recovered = await repository.getTaskRunById(staleRunId);
+    assert.equal(recovered?.id, staleRunId);
+    assert.equal(recovered?.status, 'failed');
+    assert.match(String(recovered?.errorSummary ?? ''), /Аварийное завершение/);
+  });
+
+  it('paginates vacancy list with 5 items per page, supports filters, and opens detailed vacancy card', async () => {
+    const db = new InMemoryD1Database();
+    const repository = new D1JobRepository(db);
+
+    for (let index = 1; index <= 7; index += 1) {
+      await seedAnalyzedJob(repository, {
+        idSuffix: `page-job-${index}`,
+        title: `Frontend Engineer ${index}`,
+        company: `Company ${index}`,
+        priority: 'A',
+        skillsMatchScore: 80 + index,
+        hireabilityScore: 75 + index,
+        jobQualityScore: 75,
+        ukraineEligible: 'eligible'
+      });
+    }
+
+    const { client, calls } = createMockTelegramClient();
+    const bot = new TelegramBotHandler({
+      allowedUserId: '123456',
+      repository,
+      telegramClient: client
+    });
+
+    await bot.handleUpdate({
+      message: { message_id: 1, from: { id: 123456 }, chat: { id: 123456 }, text: '/recent' }
+    });
+
+    const listMessage = calls.find((c) => c.method === 'sendMessage');
+    const listText = String(listMessage?.body.text ?? '');
+    assert.match(listText, /Страница <b>1<\/b> из <b>2<\/b> \(всего: <b>7<\/b>\)/);
+    assert.match(listText, /1\. Frontend Engineer/);
+    assert.match(listText, /5\. Frontend Engineer/);
+
+    const listMarkup = listMessage?.body.reply_markup as {
+      inline_keyboard?: Array<Array<{ text: string; callback_data?: string }>>;
+    };
+    const rowNumbers = listMarkup?.inline_keyboard?.[0];
+    assert.equal(rowNumbers?.length, 5);
+
+    const openTargetCallback = rowNumbers?.[0]?.callback_data;
+    assert.ok(openTargetCallback?.startsWith('v:open:'));
+
+    await bot.handleUpdate({
+      callback_query: {
+        id: 'cb-open-target',
+        from: { id: 123456 },
+        message: { message_id: 10, chat: { id: 123456 } },
+        data: openTargetCallback
+      }
+    });
+
+    const editedCardCall = calls.find((c) => c.method === 'editMessageText');
+    assert.match(String(editedCardCall?.body.text ?? ''), /<b>Формат работы:<\/b>/);
+
+    const cardMarkup = editedCardCall?.body.reply_markup as {
+      inline_keyboard?: Array<Array<{ text: string; callback_data?: string }>>;
+    };
+    assert.ok(
+      cardMarkup?.inline_keyboard?.flat().some((btn) => btn.text === '⬅️ К списку вакансий')
+    );
+
+    await bot.handleUpdate({
+      callback_query: {
+        id: 'cb-filter-strong',
+        from: { id: 123456 },
+        message: { message_id: 10, chat: { id: 123456 } },
+        data: 'v:flt:strong_match'
+      }
+    });
+
+    const filteredCall = calls.filter((c) => c.method === 'editMessageText').pop();
+    assert.match(String(filteredCall?.body.text ?? ''), /Отличное совпадение/);
   });
 });
 

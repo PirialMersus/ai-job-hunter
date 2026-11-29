@@ -266,3 +266,30 @@ export interface SystemStatusSummary {
     finishedAt: string | null;
   } | null;
 }
+
+export type VacancyFilter = 'all' | 'new' | 'strong_match' | 'worth_applying' | 'saved';
+
+export interface PaginatedVacanciesResult {
+  items: AnalyzedJobView[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  filter: VacancyFilter;
+}
+
+export interface TaskRunRecord {
+  id: string;
+  runType: string;
+  status: 'running' | 'completed' | 'partial' | 'failed';
+  jobsDiscovered: number;
+  jobsQueued: number;
+  jobsFilteredIn: number;
+  jobsAnalyzed: number;
+  notificationsSent: number;
+  sourcesCount: number;
+  errorsCount: number;
+  errorSummary: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}

@@ -6,6 +6,7 @@ import type {
 } from '../domain/types.js';
 import { TelegramBotHandler, type TelegramUpdate } from '../providers/telegram/telegramBotHandler.js';
 import { TelegramClient } from '../providers/telegram/telegramClient.js';
+import { formatSearchSummaryHtml } from '../providers/telegram/telegramFormatter.js';
 import {
   sendDailyDigestIfDue,
   sendPendingInstantAlerts
@@ -232,6 +233,9 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
             jobsQueued: number;
             jobsAnalyzed: number;
             notificationsSent: number;
+            sourcesCount?: number;
+            jobsFilteredIn?: number;
+            errorsCount?: number;
             errorSummary: string | null;
           }>(request, MAX_INTERNAL_BODY_BYTES);
           if (!parsed.ok) {
@@ -240,15 +244,35 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
           if (!parsed.data.runId) {
             return jsonResponse({ error: 'Missing runId' }, 400);
           }
-          await repository.finishRunLock(parsed.data.lockKey ?? 'collector_and_ai', parsed.data.runId, {
-            status: parsed.data.status,
-            jobsDiscovered: parsed.data.jobsDiscovered ?? 0,
-            jobsQueued: parsed.data.jobsQueued ?? 0,
-            jobsAnalyzed: parsed.data.jobsAnalyzed ?? 0,
-            notificationsSent: parsed.data.notificationsSent ?? 0,
-            errorSummary: parsed.data.errorSummary ?? null
-          });
-          return jsonResponse({ ok: true }, 200);
+          const finishedRun = await repository.finishRunLock(
+            parsed.data.lockKey ?? 'collector_and_ai',
+            parsed.data.runId,
+            {
+              status: parsed.data.status,
+              jobsDiscovered: parsed.data.jobsDiscovered ?? 0,
+              jobsQueued: parsed.data.jobsQueued ?? 0,
+              jobsAnalyzed: parsed.data.jobsAnalyzed ?? 0,
+              notificationsSent: parsed.data.notificationsSent ?? 0,
+              sourcesCount: parsed.data.sourcesCount ?? 0,
+              jobsFilteredIn: parsed.data.jobsFilteredIn ?? 0,
+              errorsCount: parsed.data.errorsCount ?? 0,
+              errorSummary: parsed.data.errorSummary ?? null
+            }
+          );
+
+          if (finishedRun && env.TELEGRAM_ALLOWED_USER_ID) {
+            try {
+              const telegramClient = new TelegramClient({
+                botToken: env.TELEGRAM_BOT_TOKEN,
+                fetchFn
+              });
+              const summaryHtml = formatSearchSummaryHtml(finishedRun);
+              await telegramClient.sendMessage(env.TELEGRAM_ALLOWED_USER_ID, summaryHtml);
+            } catch {
+            }
+          }
+
+          return jsonResponse({ ok: true, run: finishedRun }, 200);
         }
 
         if (method === 'GET' && path === '/internal/patterns/suppressed') {

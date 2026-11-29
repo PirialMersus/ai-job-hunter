@@ -30,6 +30,9 @@ export interface CollectorRunnerResult {
   notificationsSent: number;
   stoppedDueToQuotaExhaustion: boolean;
   sourceFailures: number;
+  sourcesProcessed: number;
+  jobsFilteredIn: number;
+  errorsCount: number;
 }
 
 function parseBoardList(rawList: string | undefined): Array<{ token: string; name: string }> {
@@ -111,7 +114,10 @@ export async function runCollectorPipeline(options: {
       jobsAnalyzed: 0,
       notificationsSent: 0,
       stoppedDueToQuotaExhaustion: false,
-      sourceFailures: 0
+      sourceFailures: 0,
+      sourcesProcessed: 0,
+      jobsFilteredIn: 0,
+      errorsCount: 0
     };
   }
 
@@ -123,7 +129,10 @@ export async function runCollectorPipeline(options: {
     jobsAnalyzed: 0,
     notificationsSent: 0,
     stoppedDueToQuotaExhaustion: false,
-    sourceFailures: 0
+    sourceFailures: 0,
+    sourcesProcessed: 0,
+    jobsFilteredIn: 0,
+    errorsCount: 0
   };
 
   let runStatus: 'completed' | 'partial' | 'failed' = 'completed';
@@ -140,6 +149,7 @@ export async function runCollectorPipeline(options: {
       const suppressedPatterns = await apiClient.getSuppressedPatterns();
 
       for (const source of sources) {
+        result.sourcesProcessed += 1;
         try {
           const rawJobs = await source.fetchLatestJobs();
           result.jobsDiscovered += rawJobs.length;
@@ -150,6 +160,7 @@ export async function runCollectorPipeline(options: {
             if (!decision.accepted) {
               continue;
             }
+            result.jobsFilteredIn += 1;
             const canonicalUrl = normalizeJobUrl(job.originalUrl);
             const dedupeHash = computeJobDedupeHash(job.company, job.title, canonicalUrl);
             const contentHash = computeJobContentHash({
@@ -188,6 +199,7 @@ export async function runCollectorPipeline(options: {
           });
         } catch (sourceError) {
           result.sourceFailures += 1;
+          result.errorsCount += 1;
           runStatus = 'partial';
           const message = sourceError instanceof Error ? sourceError.message : String(sourceError);
           errorsSummary.push(`${source.sourceId}: ${message}`);
@@ -319,6 +331,7 @@ export async function runCollectorPipeline(options: {
     }
   } catch (fatalError) {
     runStatus = 'failed';
+    result.errorsCount += 1;
     errorsSummary.push(fatalError instanceof Error ? fatalError.message : String(fatalError));
     throw fatalError;
   } finally {
@@ -330,6 +343,9 @@ export async function runCollectorPipeline(options: {
       jobsQueued: result.jobsIngestedNew,
       jobsAnalyzed: result.jobsAnalyzed,
       notificationsSent: result.notificationsSent,
+      sourcesCount: result.sourcesProcessed,
+      jobsFilteredIn: result.jobsFilteredIn,
+      errorsCount: result.errorsCount,
       errorSummary: errorsSummary.length > 0 ? errorsSummary.join(' | ').slice(0, 1000) : null
     });
   }

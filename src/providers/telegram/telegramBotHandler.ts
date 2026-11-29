@@ -1,5 +1,5 @@
 import { CORE_CANDIDATE_PROFILE } from '../../domain/candidateProfile.js';
-import type { RejectionReason } from '../../domain/types.js';
+import type { RejectionReason, VacancyFilter } from '../../domain/types.js';
 import {
   generateCoverLetterDraft,
   type CoverLetterAiCompleter
@@ -8,14 +8,17 @@ import type { D1JobRepository } from '../../worker/d1Repository.js';
 import type { TelegramClient } from './telegramClient.js';
 import {
   escapeTelegramHtml,
+  formatLastRunHtml,
   formatStatsHtml,
   formatStatusHtml,
-  formatVacancyCardHtml
+  formatVacancyCardHtml,
+  formatVacancyListHtml
 } from './telegramFormatter.js';
 import {
   buildMainReplyKeyboard,
   buildRejectionReasonsKeyboard,
   buildVacancyActionKeyboard,
+  buildVacancyListKeyboard,
   REPLY_BUTTON_LABELS
 } from './telegramKeyboards.js';
 
@@ -72,6 +75,7 @@ const REPLY_BUTTON_TO_COMMAND: Readonly<Record<string, string>> = {
   [REPLY_BUTTON_LABELS.SAVED]: '/saved',
   [REPLY_BUTTON_LABELS.STATS]: '/stats',
   [REPLY_BUTTON_LABELS.STATUS]: '/status',
+  [REPLY_BUTTON_LABELS.LAST_RUN]: '/last_run',
   [REPLY_BUTTON_LABELS.RUN_NOW]: '/run_now',
   [REPLY_BUTTON_LABELS.HELP]: '/help'
 };
@@ -153,9 +157,10 @@ export class TelegramBotHandler {
         chatId,
         [
           '<b>📋 Доступные команды:</b>',
-          '/recent — Просмотр последних вакансий',
+          '/recent — Просмотр вакансий с пагинацией и фильтрами',
           '/saved — Сохранённые вакансии',
-          '/stats — Статистика поиска и анализа',
+          '/last_run — Статус и статистика последнего поиска',
+          '/stats — Общая статистика поиска и анализа',
           '/status — Источники, очередь AI и состояние',
           '/run_now — Запустить сбор вакансий вручную',
           '/help — Показать это сообщение'
@@ -166,13 +171,21 @@ export class TelegramBotHandler {
     }
 
     if (command === '/recent') {
-      await this.sendPaginatedVacancy(chatId, 'recent', 0);
+      await this.sendVacanciesListPage(chatId, 'all', 1);
       return { handled: true, authorized: true, action: 'command_recent' };
     }
 
     if (command === '/saved') {
-      await this.sendPaginatedVacancy(chatId, 'saved', 0);
+      await this.sendVacanciesListPage(chatId, 'saved', 1);
       return { handled: true, authorized: true, action: 'command_saved' };
+    }
+
+    if (command === '/last_run') {
+      const lastRun = await this.repository.getLastTaskRun();
+      await this.telegramClient.sendMessage(chatId, formatLastRunHtml(lastRun), {
+        replyMarkup: mainKeyboard
+      });
+      return { handled: true, authorized: true, action: 'command_last_run' };
     }
 
     if (command === '/stats') {
@@ -204,8 +217,14 @@ export class TelegramBotHandler {
       }
       const dispatchResult = await this.onManualDispatchRequest();
       const messageText = dispatchResult.triggered
-        ? `✅ GitHub workflow запущен (HTTP ${dispatchResult.httpStatus ?? 204}).`
-        : `❌ Ошибка запуска GitHub workflow: ${escapeTelegramHtml(dispatchResult.reason ?? 'Неизвестная ошибка')}`;
+        ? [
+            '⏳ <b>Запрос на поиск принят GitHub</b> (HTTP 204).',
+            '',
+            'Поиск и AI-анализ вакансий запущены в фоновом режиме.',
+            'После завершения бот автоматически пришлёт итоговый отчёт.',
+            'Статус запуска можно проверить кнопкой <b>📊 Последний поиск</b>.'
+          ].join('\n')
+        : `❌ <b>Ошибка отправки запроса в GitHub:</b> ${escapeTelegramHtml(dispatchResult.reason ?? 'Неизвестная ошибка')}`;
       await this.telegramClient.sendMessage(chatId, messageText, {
         replyMarkup: mainKeyboard
       });
@@ -218,6 +237,62 @@ export class TelegramBotHandler {
       { replyMarkup: mainKeyboard }
     );
     return { handled: true, authorized: true, action: 'command_unknown' };
+  }
+
+  private async sendVacanciesListPage(
+    chatId: number,
+    filter: VacancyFilter,
+    page: number
+  ): Promise<void> {
+    const result = await this.repository.getVacanciesPage(filter, page, 5);
+    const html = formatVacancyListHtml(
+      result.items,
+      result.totalCount,
+      result.page,
+      result.totalPages,
+      result.filter
+    );
+    const keyboard = buildVacancyListKeyboard(
+      result.items,
+      result.page,
+      result.totalPages,
+      result.filter
+    );
+    await this.telegramClient.sendMessage(chatId, html, { replyMarkup: keyboard });
+  }
+
+  private async editOrSendVacanciesListPage(
+    chatId: number,
+    messageId: number | undefined,
+    filter: VacancyFilter,
+    page: number
+  ): Promise<void> {
+    const result = await this.repository.getVacanciesPage(filter, page, 5);
+    const html = formatVacancyListHtml(
+      result.items,
+      result.totalCount,
+      result.page,
+      result.totalPages,
+      result.filter
+    );
+    const keyboard = buildVacancyListKeyboard(
+      result.items,
+      result.page,
+      result.totalPages,
+      result.filter
+    );
+
+    if (messageId !== undefined) {
+      try {
+        await this.telegramClient.editMessageText(chatId, messageId, html, {
+          replyMarkup: keyboard
+        });
+        return;
+      } catch {
+      }
+    }
+
+    await this.telegramClient.sendMessage(chatId, html, { replyMarkup: keyboard });
   }
 
   private async sendPaginatedVacancy(
@@ -261,6 +336,70 @@ export class TelegramBotHandler {
     const chatId = query.message?.chat.id;
     const messageId = query.message?.message_id;
 
+    if (data === 'v:noop') {
+      await this.telegramClient.answerCallbackQuery(query.id);
+      return { handled: true, authorized: true, action: 'v_noop' };
+    }
+
+    if (data.startsWith('v:flt:')) {
+      const filterRaw = data.slice('v:flt:'.length) as VacancyFilter;
+      await this.telegramClient.answerCallbackQuery(query.id);
+      if (chatId !== undefined) {
+        await this.editOrSendVacanciesListPage(chatId, messageId, filterRaw, 1);
+      }
+      return { handled: true, authorized: true, action: `filter_${filterRaw}` };
+    }
+
+    if (data.startsWith('v:page:')) {
+      const [, , filterRaw, pageRaw] = data.split(':');
+      const filter = (filterRaw ?? 'all') as VacancyFilter;
+      const page = Math.max(1, Number.parseInt(pageRaw ?? '1', 10) || 1);
+      await this.telegramClient.answerCallbackQuery(query.id);
+      if (chatId !== undefined) {
+        await this.editOrSendVacanciesListPage(chatId, messageId, filter, page);
+      }
+      return { handled: true, authorized: true, action: `page_${filter}_${page}` };
+    }
+
+    if (data.startsWith('v:open:')) {
+      const [, , jobId, filterRaw, pageRaw] = data.split(':');
+      if (!jobId) {
+        await this.telegramClient.answerCallbackQuery(query.id, 'Вакансия не найдена');
+        return { handled: true, authorized: true, action: 'vacancy_not_found' };
+      }
+      const filter = (filterRaw ?? 'all') as VacancyFilter;
+      const page = Math.max(1, Number.parseInt(pageRaw ?? '1', 10) || 1);
+      const view = await this.repository.getAnalyzedJobViewById(jobId);
+      if (!view) {
+        await this.telegramClient.answerCallbackQuery(query.id, 'Вакансия не найдена');
+        return { handled: true, authorized: true, action: 'vacancy_not_found' };
+      }
+
+      await this.telegramClient.answerCallbackQuery(query.id);
+      const cardHtml = formatVacancyCardHtml(view, '💼 Вакансия');
+      const cardKeyboard = buildVacancyActionKeyboard(
+        view.jobId,
+        view.originalUrl,
+        undefined,
+        { filter, page }
+      );
+
+      if (chatId !== undefined && messageId !== undefined) {
+        try {
+          await this.telegramClient.editMessageText(chatId, messageId, cardHtml, {
+            replyMarkup: cardKeyboard
+          });
+          return { handled: true, authorized: true, action: 'open_vacancy_card' };
+        } catch {
+        }
+      }
+
+      if (chatId !== undefined) {
+        await this.telegramClient.sendMessage(chatId, cardHtml, { replyMarkup: cardKeyboard });
+      }
+      return { handled: true, authorized: true, action: 'open_vacancy_card' };
+    }
+
     if (data.startsWith('nav:')) {
       const [, modeRaw, offsetRaw] = data.split(':');
       const mode = modeRaw === 'saved' ? 'saved' : 'recent';
@@ -303,27 +442,37 @@ export class TelegramBotHandler {
     }
 
     if (data.startsWith('fb:not:')) {
-      const jobId = data.slice('fb:not:'.length);
+      const parts = data.split(':');
+      const jobId = parts[2];
+      const returnFilter = parts[3] as VacancyFilter | undefined;
+      const returnPage = parts[4] ? Number.parseInt(parts[4], 10) : undefined;
+      const returnToList = returnFilter && returnPage ? { filter: returnFilter, page: returnPage } : undefined;
+
       await this.telegramClient.answerCallbackQuery(query.id, 'Выберите причину');
-      if (chatId !== undefined && messageId !== undefined) {
+      if (chatId !== undefined && messageId !== undefined && jobId) {
         await this.telegramClient.editMessageReplyMarkup(
           chatId,
           messageId,
-          buildRejectionReasonsKeyboard(jobId)
+          buildRejectionReasonsKeyboard(jobId, returnToList)
         );
       }
       return { handled: true, authorized: true, action: 'fb_choose_reason' };
     }
 
     if (data.startsWith('fb:back:')) {
-      const jobId = data.slice('fb:back:'.length);
-      const view = await this.repository.getAnalyzedJobViewById(jobId);
+      const parts = data.split(':');
+      const jobId = parts[2];
+      const returnFilter = parts[3] as VacancyFilter | undefined;
+      const returnPage = parts[4] ? Number.parseInt(parts[4], 10) : undefined;
+      const returnToList = returnFilter && returnPage ? { filter: returnFilter, page: returnPage } : undefined;
+
+      const view = jobId ? await this.repository.getAnalyzedJobViewById(jobId) : null;
       await this.telegramClient.answerCallbackQuery(query.id);
       if (chatId !== undefined && messageId !== undefined && view) {
         await this.telegramClient.editMessageReplyMarkup(
           chatId,
           messageId,
-          buildVacancyActionKeyboard(jobId, view.originalUrl)
+          buildVacancyActionKeyboard(view.jobId, view.originalUrl, undefined, returnToList)
         );
       }
       return { handled: true, authorized: true, action: 'fb_back' };
