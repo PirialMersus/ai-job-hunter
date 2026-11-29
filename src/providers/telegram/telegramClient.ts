@@ -121,7 +121,7 @@ export class TelegramClient {
 
   constructor(config: TelegramClientConfig) {
     this.botToken = config.botToken.trim();
-    this.fetchFn = config.fetchFn ?? fetch;
+    this.fetchFn = config.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
     this.timeoutMs = config.timeoutMs ?? 15000;
     this.maxRetries = Math.max(0, config.maxRetries ?? 2);
     this.sleepFn = config.sleepFn ?? defaultSleep;
@@ -140,7 +140,8 @@ export class TelegramClient {
       const timeoutHandle = setTimeout(() => abortController.abort(), this.timeoutMs);
 
       try {
-        const response = await this.fetchFn(url, {
+        const invokeFetch = this.fetchFn;
+        const response = await invokeFetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),

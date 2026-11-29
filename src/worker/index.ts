@@ -122,7 +122,8 @@ export async function triggerGitHubCollectorWorkflow(
 }
 
 export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
-  const fetchFn = options.fetchFn ?? fetch;
+  const fetchFn: FetchFunction =
+    options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
 
   return {
     async fetch(request: Request, env: WorkerEnv): Promise<Response> {
