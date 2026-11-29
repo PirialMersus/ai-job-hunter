@@ -29,16 +29,16 @@ export function buildVacancyActionKeyboard(
 ): InlineKeyboardMarkup {
   const rows: InlineKeyboardMarkup['inline_keyboard'] = [
     [
-      { text: '👍 Good job', callback_data: `fb:good:${jobId}` },
-      { text: '👎 Not suitable', callback_data: `fb:not:${jobId}` }
+      { text: '👍 Подходит', callback_data: `fb:good:${jobId}` },
+      { text: '👎 Не подходит', callback_data: `fb:not:${jobId}` }
     ],
     [
-      { text: '⭐ Save', callback_data: `fb:save:${jobId}` },
-      { text: '🚫 Hide similar', callback_data: `fb:hide:${jobId}` }
+      { text: '⭐ В избранное', callback_data: `fb:save:${jobId}` },
+      { text: '🚫 Скрыть похожие', callback_data: `fb:hide:${jobId}` }
     ],
     [
-      { text: '✉️ Draft Cover Letter', callback_data: `draft:${jobId}` },
-      { text: '🔗 Open Vacancy', url: originalUrl }
+      { text: '✉️ Черновик письма', callback_data: `draft:${jobId}` },
+      { text: '🔗 Открыть вакансию', url: originalUrl }
     ]
   ];
 
@@ -46,13 +46,13 @@ export function buildVacancyActionKeyboard(
     const navRow = [];
     if (navigation.hasPrev) {
       navRow.push({
-        text: '⬅️ Prev',
+        text: '⬅️ Назад',
         callback_data: `nav:${navigation.command}:${Math.max(0, navigation.offset - 1)}`
       });
     }
     if (navigation.hasNext) {
       navRow.push({
-        text: 'Next ➡️',
+        text: 'Вперёд ➡️',
         callback_data: `nav:${navigation.command}:${navigation.offset + 1}`
       });
     }
@@ -64,14 +64,14 @@ export function buildVacancyActionKeyboard(
 
 export function buildRejectionReasonsKeyboard(jobId: string): InlineKeyboardMarkup {
   const reasons: Array<{ label: string; code: RejectionReason }> = [
-    { label: 'Salary too low', code: 'salary' },
-    { label: 'Wrong technologies', code: 'technologies' },
-    { label: 'Seniority mismatch', code: 'seniority' },
-    { label: 'English requirements', code: 'english' },
-    { label: 'Location restrictions', code: 'location_restrictions' },
-    { label: 'Bad work conditions', code: 'poor_conditions' },
-    { label: 'Work schedule', code: 'work_schedule' },
-    { label: 'Other', code: 'other' }
+    { label: 'Низкая зарплата', code: 'salary' },
+    { label: 'Не те технологии', code: 'technologies' },
+    { label: 'Не мой уровень', code: 'seniority' },
+    { label: 'Требования к английскому', code: 'english' },
+    { label: 'Ограничения по локации', code: 'location_restrictions' },
+    { label: 'Плохие условия', code: 'poor_conditions' },
+    { label: 'График работы', code: 'work_schedule' },
+    { label: 'Другое', code: 'other' }
   ];
 
   const rows: InlineKeyboardMarkup['inline_keyboard'] = [];
@@ -85,6 +85,6 @@ export function buildRejectionReasonsKeyboard(jobId: string): InlineKeyboardMark
     rows.push(row);
   }
 
-  rows.push([{ text: '⬅️ Back', callback_data: `fb:back:${jobId}` }]);
+  rows.push([{ text: '⬅️ Назад', callback_data: `fb:back:${jobId}` }]);
   return { inline_keyboard: rows };
 }

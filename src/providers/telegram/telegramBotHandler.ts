@@ -120,7 +120,7 @@ export class TelegramBotHandler {
       if (!this.isAuthorizedUser(senderId)) {
         await this.telegramClient.answerCallbackQuery(
           update.callback_query.id,
-          'Unauthorized'
+          'Нет доступа'
         );
         return { handled: true, authorized: false, action: 'rejected_unauthorized_callback' };
       }
@@ -138,10 +138,10 @@ export class TelegramBotHandler {
       await this.telegramClient.sendMessage(
         chatId,
         [
-          '<b>AI Job Hunter</b> is active.',
-          'You will receive strong-match instant alerts and a daily digest at 09:00 Europe/Kyiv.',
+          '<b>🤖 AI Job Hunter</b> активен.',
+          'Вы будете получать мгновенные уведомления о подходящих вакансиях и ежедневный дайджест в 09:00 по Киеву.',
           '',
-          'Use /help to see all commands.'
+          'Нажмите ❓ Помощь или /help для списка команд.'
         ].join('\n'),
         { replyMarkup: mainKeyboard }
       );
@@ -152,13 +152,13 @@ export class TelegramBotHandler {
       await this.telegramClient.sendMessage(
         chatId,
         [
-          '<b>Available Commands:</b>',
-          '/recent — Browse latest analyzed jobs',
-          '/saved — Browse saved jobs',
-          '/stats — Search & analysis statistics',
-          '/status — Sources, AI queue & last run health',
-          '/run_now — Trigger GitHub Actions collector now',
-          '/help — Show this message'
+          '<b>📋 Доступные команды:</b>',
+          '/recent — Просмотр последних вакансий',
+          '/saved — Сохранённые вакансии',
+          '/stats — Статистика поиска и анализа',
+          '/status — Источники, очередь AI и состояние',
+          '/run_now — Запустить сбор вакансий вручную',
+          '/help — Показать это сообщение'
         ].join('\n'),
         { replyMarkup: mainKeyboard }
       );
@@ -187,7 +187,7 @@ export class TelegramBotHandler {
       const status = await this.repository.getSystemStatus();
       const lastDispatch = await this.repository.getSetting('last_github_dispatch_result');
       const dispatchNote = lastDispatch
-        ? `\n\n<b>Last GitHub Dispatch:</b>\n<code>${escapeTelegramHtml(lastDispatch)}</code>`
+        ? `\n\n<b>Последний запуск GitHub:</b>\n<code>${escapeTelegramHtml(lastDispatch)}</code>`
         : '';
       await this.telegramClient.sendMessage(chatId, `${formatStatusHtml(status)}${dispatchNote}`, {
         replyMarkup: mainKeyboard
@@ -197,15 +197,15 @@ export class TelegramBotHandler {
 
     if (command === '/run_now') {
       if (!this.onManualDispatchRequest) {
-        await this.telegramClient.sendMessage(chatId, 'Manual dispatch is not enabled.', {
+        await this.telegramClient.sendMessage(chatId, 'Ручной запуск не подключён.', {
           replyMarkup: mainKeyboard
         });
         return { handled: true, authorized: true, action: 'command_run_now_disabled' };
       }
       const dispatchResult = await this.onManualDispatchRequest();
       const messageText = dispatchResult.triggered
-        ? `GitHub workflow dispatch succeeded (HTTP ${dispatchResult.httpStatus ?? 204}).`
-        : `GitHub workflow dispatch failed: ${escapeTelegramHtml(dispatchResult.reason ?? 'Unknown error')}`;
+        ? `✅ GitHub workflow запущен (HTTP ${dispatchResult.httpStatus ?? 204}).`
+        : `❌ Ошибка запуска GitHub workflow: ${escapeTelegramHtml(dispatchResult.reason ?? 'Неизвестная ошибка')}`;
       await this.telegramClient.sendMessage(chatId, messageText, {
         replyMarkup: mainKeyboard
       });
@@ -214,7 +214,7 @@ export class TelegramBotHandler {
 
     await this.telegramClient.sendMessage(
       chatId,
-      'Unknown command. Use /help to view available commands.',
+      'Неизвестная команда. Нажмите ❓ Помощь или /help для списка команд.',
       { replyMarkup: mainKeyboard }
     );
     return { handled: true, authorized: true, action: 'command_unknown' };
@@ -234,7 +234,7 @@ export class TelegramBotHandler {
     if (!current) {
       await this.telegramClient.sendMessage(
         chatId,
-        mode === 'recent' ? 'No analyzed vacancies found yet.' : 'No saved vacancies yet.',
+        mode === 'recent' ? 'Проанализированных вакансий пока нет.' : 'Сохранённых вакансий пока нет.',
         { replyMarkup: buildMainReplyKeyboard() }
       );
       return;
@@ -242,7 +242,7 @@ export class TelegramBotHandler {
 
     const hasPrev = offset > 0;
     const hasNext = items.length > 1;
-    const label = mode === 'recent' ? `Recent #${offset + 1}` : `Saved #${offset + 1}`;
+    const label = mode === 'recent' ? `Вакансия #${offset + 1}` : `Сохранённая #${offset + 1}`;
     const html = formatVacancyCardHtml(current, label);
     const keyboard = buildVacancyActionKeyboard(current.jobId, current.originalUrl, {
       command: mode,
@@ -276,7 +276,7 @@ export class TelegramBotHandler {
       const jobId = data.slice('draft:'.length);
       const view = await this.repository.getAnalyzedJobViewById(jobId);
       if (!view) {
-        await this.telegramClient.answerCallbackQuery(query.id, 'Vacancy not found');
+        await this.telegramClient.answerCallbackQuery(query.id, 'Вакансия не найдена');
         return { handled: true, authorized: true, action: 'draft_not_found' };
       }
 
@@ -292,11 +292,11 @@ export class TelegramBotHandler {
         await this.repository.saveCoverLetterDraft(jobId, draft);
       }
 
-      await this.telegramClient.answerCallbackQuery(query.id, 'Draft generated');
+      await this.telegramClient.answerCallbackQuery(query.id, 'Черновик создан');
       if (chatId !== undefined) {
         await this.telegramClient.sendMessage(
           chatId,
-          `<b>Cover Letter Draft (${escapeTelegramHtml(view.title)} @ ${escapeTelegramHtml(view.company)}):</b>\n\n${escapeTelegramHtml(draft)}`
+          `<b>Черновик сопроводительного письма (${escapeTelegramHtml(view.title)} @ ${escapeTelegramHtml(view.company)}):</b>\n\n${escapeTelegramHtml(draft)}`
         );
       }
       return { handled: true, authorized: true, action: 'draft_generated' };
@@ -304,7 +304,7 @@ export class TelegramBotHandler {
 
     if (data.startsWith('fb:not:')) {
       const jobId = data.slice('fb:not:'.length);
-      await this.telegramClient.answerCallbackQuery(query.id, 'Select a reason');
+      await this.telegramClient.answerCallbackQuery(query.id, 'Выберите причину');
       if (chatId !== undefined && messageId !== undefined) {
         await this.telegramClient.editMessageReplyMarkup(
           chatId,
@@ -332,7 +332,7 @@ export class TelegramBotHandler {
     if (data.startsWith('fb:reason:')) {
       const [, , jobId, reasonRaw] = data.split(':');
       if (!jobId || !reasonRaw || !VALID_REJECTION_REASONS.includes(reasonRaw as RejectionReason)) {
-        await this.telegramClient.answerCallbackQuery(query.id, 'Invalid reason');
+        await this.telegramClient.answerCallbackQuery(query.id, 'Некорректная причина');
         return { handled: true, authorized: true, action: 'fb_invalid_reason' };
       }
 
@@ -342,9 +342,20 @@ export class TelegramBotHandler {
         rejectionReason: reasonRaw as RejectionReason
       });
 
+      const REJECTION_REASON_DISPLAY: Readonly<Record<string, string>> = {
+        salary: 'Низкая зарплата',
+        technologies: 'Не те технологии',
+        seniority: 'Не мой уровень',
+        english: 'Требования к английскому',
+        location_restrictions: 'Ограничения по локации',
+        poor_conditions: 'Плохие условия',
+        work_schedule: 'График работы',
+        other: 'Другое'
+      };
+      const reasonLabel = REJECTION_REASON_DISPLAY[reasonRaw] ?? reasonRaw;
       const ackText = result.created
-        ? `Saved feedback: ${reasonRaw}`
-        : `Already recorded: ${reasonRaw}`;
+        ? `✅ Сохранено: ${reasonLabel}`
+        : `Уже сохранено: ${reasonLabel}`;
       await this.telegramClient.answerCallbackQuery(query.id, ackText);
       return { handled: true, authorized: true, action: 'fb_reason_recorded' };
     }
@@ -354,7 +365,7 @@ export class TelegramBotHandler {
       const code = parts[1];
       const jobId = parts[2];
       if (!jobId) {
-        await this.telegramClient.answerCallbackQuery(query.id, 'Invalid action');
+        await this.telegramClient.answerCallbackQuery(query.id, 'Некорректное действие');
         return { handled: true, authorized: true, action: 'fb_invalid' };
       }
 
@@ -366,7 +377,7 @@ export class TelegramBotHandler {
 
       const action = actionMap[code as keyof typeof actionMap];
       if (!action) {
-        await this.telegramClient.answerCallbackQuery(query.id, 'Unknown action');
+        await this.telegramClient.answerCallbackQuery(query.id, 'Неизвестное действие');
         return { handled: true, authorized: true, action: 'fb_unknown' };
       }
 
@@ -376,7 +387,13 @@ export class TelegramBotHandler {
         rejectionReason: null
       });
 
-      const ackText = result.created ? `Recorded: ${action}` : `Already recorded: ${action}`;
+      const FEEDBACK_ACTION_DISPLAY: Readonly<Record<string, string>> = {
+        good_job: '👍 Подходит',
+        save: '⭐ В избранное',
+        hide_similar: '🚫 Скрыть похожие'
+      };
+      const actionLabel = FEEDBACK_ACTION_DISPLAY[action] ?? action;
+      const ackText = result.created ? `✅ ${actionLabel}` : `Уже сохранено: ${actionLabel}`;
       await this.telegramClient.answerCallbackQuery(query.id, ackText);
       return { handled: true, authorized: true, action: `fb_${action}` };
     }

@@ -421,7 +421,7 @@ describe('Telegram bot handler, authorization, feedback, and cover letter drafts
       inline_keyboard?: Array<Array<{ text: string }>>;
     };
     assert.equal(
-      recentInlineMarkup?.inline_keyboard?.flat().some((btn) => btn.text === 'Next ➡️'),
+      recentInlineMarkup?.inline_keyboard?.flat().some((btn) => btn.text === 'Вперёд ➡️'),
       true
     );
   });
@@ -542,7 +542,7 @@ describe('Telegram notifications, Europe/Kyiv digest, message splitting, and API
     assert.equal(sameDaySecondRun.sent, false);
 
     const emptyDigestHtml = formatDailyDigestHtml([], '2026-11-28');
-    assert.match(emptyDigestHtml, /No new analyzed vacancies/);
+    assert.match(emptyDigestHtml, /Новых проанализированных вакансий/);
   });
 
   it('retries Telegram 429 errors and splits messages exceeding 4096 characters', async () => {
@@ -586,10 +586,10 @@ describe('Telegram notifications, Europe/Kyiv digest, message splitting, and API
     const html = formatVacancyCardHtml(view);
 
     assert.match(html, /UI Engineer/);
-    assert.match(html, /Skills <b>81<\/b>/);
-    assert.match(html, /Hireability <b>80<\/b>/);
-    assert.match(html, /Quality <b>74<\/b>/);
-    assert.match(html, /WLB <b>65<\/b>/);
-    assert.match(html, /Unknowns \(WLB\/Conditions\):/);
+    assert.match(html, /Навыки <b>81<\/b>/);
+    assert.match(html, /Шансы <b>80<\/b>/);
+    assert.match(html, /Качество <b>74<\/b>/);
+    assert.match(html, /Баланс <b>65<\/b>/);
+    assert.match(html, /Неизвестные условия:/);
   });
 });

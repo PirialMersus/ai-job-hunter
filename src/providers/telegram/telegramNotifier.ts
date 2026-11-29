@@ -60,7 +60,7 @@ export async function sendPendingInstantAlerts(
 
   for (const view of candidates) {
     try {
-      const html = formatVacancyCardHtml(view, '🔥 Strong Match Vacancy');
+      const html = formatVacancyCardHtml(view, '🔥 Подходящая вакансия');
       const keyboard = buildVacancyActionKeyboard(view.jobId, view.originalUrl);
       const sentMessages = await telegramClient.sendMessage(chatId, html, {
         replyMarkup: keyboard
