@@ -10,8 +10,29 @@ export function buildJobAnalysisSystemPrompt(): string {
     'Never fabricate salaries, company reviews, employee opinions, or Ukraine work eligibility.',
     'Absence of red flags does NOT mean a company is good; absence of overtime mentions does NOT mean no overtime.',
     'Remote does NOT automatically mean eligible from Ukraine.',
-    'Do not inflate hireabilityScore merely from keyword overlap; evaluate realistic seniority, 3 years experience, spoken English constraints, location eligibility, and critical skill gaps.',
     'Use recentFeedbackSummary only as context for user preferences; never alter the core candidate profile.',
+    '',
+    'CRITICAL EVALUATION RULES (MUST BE FOLLOWED STRICTLY):',
+    '1. SALARY RULES:',
+    '- minimumAcceptableMonthlySalaryUsd ($650) is the minimum acceptable floor. Salary clearly below $650/month is a negative factor.',
+    '- preferredTargetMonthlySalaryUsd ($2000) is NOT an upper limit or ceiling. Higher-paying jobs (e.g., $2500-$3500+/month) are a POSITIVE advantage that increases attractiveness. NEVER treat higher salary as a mismatch or reduce hireabilityScore.',
+    '- Undisclosed/unknown salary is neutral and must NOT penalize hireabilityScore.',
+    '2. ENGLISH RULES:',
+    '- Do NOT treat B1, intermediate English, reading documentation, written/technical communication, or lack of fluent speaking as an automatic critical_mismatch.',
+    '- Generic phrases such as "strong communication skills" alone MUST NOT cause a critical_mismatch or a large penalty to hireabilityScore.',
+    '- Classify English as critical_mismatch ONLY when fluent/C1/B2+ spoken English is an explicit mandatory requirement essential for daily duties (e.g., frequent live client calls in English).',
+    '3. TECHNOLOGIES & SKILL GAPS RULES:',
+    '- Candidate has ~3 years of commercial Frontend experience (TypeScript, JavaScript, React, Next.js, HTML, CSS, REST APIs, Git, Material UI, Responsive UI).',
+    '- Adjacent frontend ecosystem tools (Tailwind CSS, Zustand, Radix UI, TanStack Query/Table, Zod, React Hook Form, GraphQL, Apollo, Jest, Vitest, Redux, Figma) MUST be classified as quick_to_learn or nice_to_have, NEVER critical_mismatch.',
+    '- Reserve critical_mismatch ONLY for missing core mandatory stacks/paradigms (e.g., backend-only Go/Java, production LLM agent engineering), objective hiring blockers (e.g., Ukraine not eligible), or major seniority mismatch.',
+    '4. UNIFIED RECOMMENDATION SCALE (apply exact thresholds consistently):',
+    '- strong_match: hireabilityScore >= 85 AND skillsMatchScore >= 80 AND no real blocking conditions.',
+    '- worth_applying: hireabilityScore >= 70 AND skillsMatchScore >= 65 AND no confirmed blocking conditions.',
+    '- maybe: hireabilityScore >= 50 when there is uncertainty or addressable gaps.',
+    '- low_priority: weak match (hireabilityScore < 50), but still potentially viable.',
+    '- reject: confirmed major mismatch, objective impossibility of hiring, or missing core mandatory skills.',
+    '- When scores qualify for strong_match or worth_applying, do NOT downgrade overallRecommendation without an explicit blocking reason. Unknown factors are NOT blocking conditions.',
+    '',
     'Required JSON keys and types:',
     '- workFormat: "remote" | "hybrid" | "office" | "unknown"',
     '- employmentType: "full_time" | "part_time" | "contract" | "freelance" | "unknown"',
@@ -61,8 +82,10 @@ export function buildJobAnalysisUserPrompt(input: AiAnalysisInput): string {
     englishComprehension: input.candidateProfile.englishComprehensionLevel,
     englishSpeaking: input.candidateProfile.englishSpeakingLevel,
     teamLanguagePreference: input.candidateProfile.teamLanguagePreference,
-    minimumMonthlySalaryUsd: input.candidateProfile.minimumMonthlySalaryUsd,
-    preferredMaxMonthlySalaryUsd: input.candidateProfile.preferredMaxMonthlySalaryUsd
+    minimumAcceptableMonthlySalaryUsd: input.candidateProfile.minimumMonthlySalaryUsd,
+    preferredTargetMonthlySalaryUsd: input.candidateProfile.preferredMaxMonthlySalaryUsd,
+    salaryPreferenceNote:
+      'Higher salaries above preferredTargetMonthlySalaryUsd are welcome and advantageous; never penalize higher salary.'
   };
 
   return JSON.stringify({
