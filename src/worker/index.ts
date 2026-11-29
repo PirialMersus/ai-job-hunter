@@ -91,15 +91,26 @@ function isAuthorizedInternalRequest(request: Request, env: WorkerEnv): boolean 
 
 export async function triggerGitHubCollectorWorkflow(
   env: WorkerEnv,
-  fetchFn: FetchFunction = fetch
-): Promise<{ triggered: boolean; reason?: string }> {
+  fetchFn: FetchFunction = fetch,
+  repository?: D1JobRepository
+): Promise<{ triggered: boolean; httpStatus?: number; reason?: string }> {
   const token = (env.GITHUB_TOKEN ?? '').trim();
   const owner = (env.GITHUB_OWNER ?? '').trim();
   const repo = (env.GITHUB_REPO ?? '').trim();
   const workflowId = (env.GITHUB_WORKFLOW_ID ?? 'job-hunter.yml').trim();
 
   if (!token || !owner || !repo) {
-    return { triggered: false, reason: 'GitHub dispatch env variables not configured' };
+    const result = {
+      triggered: false,
+      reason: 'GitHub dispatch env variables not configured'
+    };
+    if (repository) {
+      await repository.setSetting(
+        'last_github_dispatch_result',
+        JSON.stringify({ ...result, at: new Date().toISOString() })
+      );
+    }
+    return result;
   }
 
   const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/${encodeURIComponent(workflowId)}/dispatches`;
@@ -115,10 +126,29 @@ export async function triggerGitHubCollectorWorkflow(
   });
 
   if (!response.ok) {
-    return { triggered: false, reason: `GitHub API HTTP ${response.status}` };
+    const errorBody = await response.text().catch(() => '');
+    const shortError = errorBody.replace(/\s+/g, ' ').trim().slice(0, 300);
+    const reason = `GitHub API HTTP ${response.status}${shortError ? `: ${shortError}` : ''}`;
+    console.error('GitHub dispatch failed:', reason);
+    const result = { triggered: false, httpStatus: response.status, reason };
+    if (repository) {
+      await repository.setSetting(
+        'last_github_dispatch_result',
+        JSON.stringify({ ...result, at: new Date().toISOString() })
+      );
+    }
+    return result;
   }
 
-  return { triggered: true };
+  const successResult = { triggered: true, httpStatus: response.status };
+  console.log('GitHub dispatch succeeded:', JSON.stringify(successResult));
+  if (repository) {
+    await repository.setSetting(
+      'last_github_dispatch_result',
+      JSON.stringify({ ...successResult, at: new Date().toISOString() })
+    );
+  }
+  return successResult;
 }
 
 export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
@@ -163,7 +193,9 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
         const botHandler = new TelegramBotHandler({
           allowedUserId: env.TELEGRAM_ALLOWED_USER_ID,
           repository,
-          telegramClient
+          telegramClient,
+          onManualDispatchRequest: () =>
+            triggerGitHubCollectorWorkflow(env, fetchFn, repository)
         });
 
         const result = await botHandler.handleUpdate(update);
@@ -427,9 +459,16 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
         }
 
         try {
-          await triggerGitHubCollectorWorkflow(env, fetchFn);
+          await triggerGitHubCollectorWorkflow(env, fetchFn, repository);
         } catch (error) {
-          console.error('GitHub workflow dispatch failed:', error instanceof Error ? error.message : String(error));
+          const message = error instanceof Error ? error.message : String(error);
+          console.error('GitHub workflow dispatch failed:', message);
+          await repository
+            .setSetting(
+              'last_github_dispatch_result',
+              JSON.stringify({ triggered: false, reason: message, at: new Date().toISOString() })
+            )
+            .catch(() => undefined);
         }
         try {
           await sendDailyDigestIfDue(repository, telegramClient, env.TELEGRAM_ALLOWED_USER_ID);

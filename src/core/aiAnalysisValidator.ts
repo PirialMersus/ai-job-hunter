@@ -163,9 +163,14 @@ export function parseAndValidateAiAnalysis(
 
   try {
     parsed = JSON.parse(cleanedText);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new AiResponseValidationError(`Malformed JSON from ${providerName}: ${message}`);
+  } catch (initialError) {
+    const withoutTrailingCommas = cleanedText.replace(/,\s*([}\]])/g, '$1');
+    try {
+      parsed = JSON.parse(withoutTrailingCommas);
+    } catch {
+      const message = initialError instanceof Error ? initialError.message : String(initialError);
+      throw new AiResponseValidationError(`Malformed JSON from ${providerName}: ${message}`);
+    }
   }
 
   const record = assertRecord(parsed, 'root');

@@ -242,6 +242,12 @@ describe('Cloudflare Worker routes, Telegram webhook, Internal API, and Cron', (
       true
     );
 
+    const dispatchSetting = db.rawDatabase
+      .prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'last_github_dispatch_result'")
+      .get() as { setting_value: string } | undefined;
+    assert.ok(dispatchSetting !== undefined);
+    assert.match(dispatchSetting.setting_value, /"triggered":true/);
+
     const oversizedIngestRes = await worker.fetch(
       new Request('https://worker.test/internal/jobs/ingest', {
         method: 'POST',

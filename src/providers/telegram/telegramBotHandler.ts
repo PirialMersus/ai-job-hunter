@@ -41,6 +41,11 @@ export interface TelegramBotHandlerConfig {
   repository: D1JobRepository;
   telegramClient: TelegramClient;
   coverLetterAiCompleter?: CoverLetterAiCompleter;
+  onManualDispatchRequest?: () => Promise<{
+    triggered: boolean;
+    httpStatus?: number;
+    reason?: string;
+  }>;
 }
 
 export interface BotHandleResult {
@@ -65,12 +70,16 @@ export class TelegramBotHandler {
   private readonly repository: D1JobRepository;
   private readonly telegramClient: TelegramClient;
   private readonly coverLetterAiCompleter: CoverLetterAiCompleter | undefined;
+  private readonly onManualDispatchRequest:
+    | (() => Promise<{ triggered: boolean; httpStatus?: number; reason?: string }>)
+    | undefined;
 
   constructor(config: TelegramBotHandlerConfig) {
     this.allowedUserId = String(config.allowedUserId).trim();
     this.repository = config.repository;
     this.telegramClient = config.telegramClient;
     this.coverLetterAiCompleter = config.coverLetterAiCompleter;
+    this.onManualDispatchRequest = config.onManualDispatchRequest;
   }
 
   private isAuthorizedUser(userId: number | undefined): boolean {
@@ -133,6 +142,7 @@ export class TelegramBotHandler {
           '/saved — Browse saved jobs',
           '/stats — Search & analysis statistics',
           '/status — Sources, AI queue & last run health',
+          '/run_now — Trigger GitHub Actions collector now',
           '/help — Show this message'
         ].join('\n')
       );
@@ -157,8 +167,25 @@ export class TelegramBotHandler {
 
     if (command === '/status') {
       const status = await this.repository.getSystemStatus();
-      await this.telegramClient.sendMessage(chatId, formatStatusHtml(status));
+      const lastDispatch = await this.repository.getSetting('last_github_dispatch_result');
+      const dispatchNote = lastDispatch
+        ? `\n\n<b>Last GitHub Dispatch:</b>\n<code>${escapeTelegramHtml(lastDispatch)}</code>`
+        : '';
+      await this.telegramClient.sendMessage(chatId, `${formatStatusHtml(status)}${dispatchNote}`);
       return { handled: true, authorized: true, action: 'command_status' };
+    }
+
+    if (command === '/run_now') {
+      if (!this.onManualDispatchRequest) {
+        await this.telegramClient.sendMessage(chatId, 'Manual dispatch is not enabled.');
+        return { handled: true, authorized: true, action: 'command_run_now_disabled' };
+      }
+      const dispatchResult = await this.onManualDispatchRequest();
+      const messageText = dispatchResult.triggered
+        ? `GitHub workflow dispatch succeeded (HTTP ${dispatchResult.httpStatus ?? 204}).`
+        : `GitHub workflow dispatch failed: ${escapeTelegramHtml(dispatchResult.reason ?? 'Unknown error')}`;
+      await this.telegramClient.sendMessage(chatId, messageText);
+      return { handled: true, authorized: true, action: 'command_run_now' };
     }
 
     await this.telegramClient.sendMessage(
