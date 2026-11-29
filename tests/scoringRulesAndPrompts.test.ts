@@ -8,6 +8,7 @@ import { CORE_CANDIDATE_PROFILE } from '../src/domain/candidateProfile.js';
 import type { AiAnalysisInput } from '../src/domain/interfaces.js';
 import { GeminiProvider } from '../src/providers/ai/geminiProvider.js';
 import { GroqProvider } from '../src/providers/ai/groqProvider.js';
+import { formatVacancyCardHtml } from '../src/providers/telegram/telegramFormatter.js';
 import { createValidAiJsonString } from './helpers/aiTestFixtures.js';
 
 function createInput(overrides: Partial<AiAnalysisInput['job']> = {}): AiAnalysisInput {
@@ -50,6 +51,10 @@ describe('AI scoring rules, candidate profile, and Gemini/Groq prompt consistenc
     assert.match(systemPrompt, /strong_match: hireabilityScore >= 85 AND skillsMatchScore >= 80/);
     assert.match(systemPrompt, /worth_applying: hireabilityScore >= 70 AND skillsMatchScore >= 65/);
     assert.match(systemPrompt, /maybe: hireabilityScore >= 50/);
+
+    assert.match(systemPrompt, /LANGUAGE & LOCALIZATION RULES/);
+    assert.match(systemPrompt, /MUST be written in natural, fluent, professional RUSSIAN/);
+    assert.match(systemPrompt, /DO NOT TRANSLATE: job titles, company names, technology names/);
 
     assert.match(userPrompt, /Higher salaries above preferredTargetMonthlySalaryUsd are welcome/);
     assert.equal(userPrompt.includes('"preferredMaxMonthlySalaryUsd"'), false);
@@ -169,5 +174,94 @@ describe('AI scoring rules, candidate profile, and Gemini/Groq prompt consistenc
     assert.equal(unknownSalaryResult.salaryMin, null);
     assert.equal(unknownSalaryResult.hireabilityScore, 76);
     assert.equal(unknownSalaryResult.overallRecommendation, 'worth_applying');
+  });
+
+  it('formats Russian AI explanations in vacancy cards while keeping tech and company names intact', () => {
+    const cardHtml = formatVacancyCardHtml({
+      jobId: 'job-russian-ai-1',
+      title: 'Senior Frontend Engineer (React)',
+      company: 'Innovatech Corp',
+      sourceId: 'dou-rss-frontend',
+      originalUrl: 'https://jobs.dou.ua/vacancies/russian-ai-1',
+      canonicalUrl: 'https://jobs.dou.ua/vacancies/russian-ai-1',
+      categoryPriority: 'A',
+      status: 'analyzed',
+      discoveredAt: '2026-11-29T12:00:00Z',
+      analyzedAt: '2026-11-29T12:05:00Z',
+      coverLetterDraft: null,
+      contacts: {
+        careerPageUrl: null,
+        recruiterNames: [],
+        contactEmails: ['hr@innovatech.com'],
+        publicContactLinks: []
+      },
+      analysis: {
+        jobTitle: 'Senior Frontend Engineer (React)',
+        company: 'Innovatech Corp',
+        originalJobUrl: 'https://jobs.dou.ua/vacancies/russian-ai-1',
+        source: 'DOU.ua RSS',
+        dateDiscovered: '2026-11-29T12:00:00Z',
+        location: 'Remote (Ukraine)',
+        workFormat: 'remote',
+        employmentType: 'full_time',
+        salaryMin: 2200,
+        salaryMax: 3000,
+        salaryCurrency: 'USD',
+        salaryPeriod: 'monthly',
+        salaryGrossOrNet: 'net',
+        salaryTransparency: 'disclosed',
+        salaryEstimated: false,
+        salaryConfidence: 'high',
+        salaryEstimationNote: null,
+        ukraineEligible: 'eligible',
+        ukraineEligibilityEvidence: 'Прямо указано: удалённая работа из любого города Украины.',
+        requiredTechnologies: ['React', 'TypeScript', 'Next.js', 'Tailwind CSS'],
+        requiredExperience: '3+ года',
+        englishRequirements: 'Intermediate для переписки',
+        skillsMatchScore: 92,
+        hireabilityScore: 88,
+        hireabilityExplanation: 'Опыт кандидата 3 года полностью закрывает требования к React и TypeScript.',
+        criticalSkillGaps: [
+          {
+            skill: 'GraphQL',
+            severity: 'quick_to_learn',
+            note: 'Быстро осваивается на базе REST'
+          }
+        ],
+        jobQualityScore: 80,
+        jobQualityEvidence: {
+          verifiedFacts: ['Зарплата указана открыто'],
+          indirectSignals: [],
+          unknownAreas: ['Детали соцпакета не раскрыты']
+        },
+        workLifeBalanceScore: 70,
+        workLifeBalanceEvidence: {
+          verifiedFacts: [],
+          indirectSignals: [],
+          unknownAreas: ['Политика овертаймов не упомянута']
+        },
+        whyMatches: ['Основной стек: React, TypeScript, Next.js'],
+        whyHireable: ['Сильная база на коммерческих проектах'],
+        shortcomingsAndGaps: ['В описании мало информации об этапах отбора'],
+        redFlags: [],
+        unknownsAndCaveats: ['Не указана продолжительность испытательного срока'],
+        overallRecommendation: 'strong_match',
+        recommendationSummary: 'Отличная позиция с высокой вилкой и полным удалённым форматом.',
+        aiProviderUsed: 'gemini:gemini-2.5-flash'
+      }
+    });
+
+    assert.match(cardHtml, /<b>Формат работы:<\/b> Удалённо/);
+    assert.match(cardHtml, /<b>Работа из Украины:<\/b> ✅ Да \(Прямо указано: удалённая работа/);
+    assert.match(cardHtml, /<b>Зарплата:<\/b> 2200–3000 USD\/мес\. \(на руки\)/);
+    assert.match(cardHtml, /<b>Шансы на найм:<\/b> Опыт кандидата 3 года полностью закрывает требования/);
+    assert.match(cardHtml, /<b>Рекомендация:<\/b> 🟢 Отличное совпадение — Отличная позиция с высокой вилкой/);
+    assert.match(cardHtml, /<b>Преимущества:<\/b>\n• Основной стек: React, TypeScript, Next\.js\n• Сильная база на коммерческих проектах/);
+    assert.match(cardHtml, /<b>Недостатки и риски:<\/b>\n• В описании мало информации об этапах отбора/);
+    assert.match(cardHtml, /<b>Недостающие навыки:<\/b>\n• GraphQL \(Можно быстро освоить\): Быстро осваивается на базе REST/);
+    assert.match(cardHtml, /<b>Неизвестные условия:<\/b>.*Политика овертаймов не упомянута/);
+    assert.match(cardHtml, /<b>Неизвестные условия:<\/b>.*Детали соцпакета не раскрыты/);
+    assert.match(cardHtml, /<b>Неизвестные условия:<\/b>.*Не указана продолжительность испытательного срока/);
+    assert.match(cardHtml, /<b>Senior Frontend Engineer \(React\)<\/b> — Innovatech Corp/);
   });
 });

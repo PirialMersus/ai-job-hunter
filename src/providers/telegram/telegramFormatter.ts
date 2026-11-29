@@ -25,6 +25,38 @@ const SEVERITY_DISPLAY_LABELS: Readonly<Record<string, string>> = {
   nice_to_have: 'Будет преимуществом'
 };
 
+const WORK_FORMAT_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  remote: 'Удалённо',
+  hybrid: 'Гибрид',
+  office: 'Офис',
+  unknown: 'Не указан'
+};
+
+const SALARY_PERIOD_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  monthly: '/мес.',
+  yearly: '/год',
+  hourly: '/час',
+  project: '/проект'
+};
+
+const SALARY_GROSS_NET_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  gross: 'до вычетов',
+  net: 'на руки'
+};
+
+const SALARY_CONFIDENCE_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  high: 'высокая',
+  medium: 'средняя',
+  low: 'низкая',
+  none: 'нет'
+};
+
+const UKRAINE_ELIGIBLE_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  eligible: '✅ Да',
+  not_eligible: '❌ Нет',
+  uncertain: '❓ Неизвестно'
+};
+
 function formatRecommendationDisplay(rawValue: string): string {
   return RECOMMENDATION_DISPLAY_LABELS[rawValue] ?? rawValue;
 }
@@ -33,11 +65,20 @@ function formatSeverityDisplay(rawSeverity: string): string {
   return SEVERITY_DISPLAY_LABELS[rawSeverity] ?? rawSeverity;
 }
 
+function formatWorkFormatDisplay(rawValue: string): string {
+  return WORK_FORMAT_DISPLAY_LABELS[rawValue] ?? rawValue;
+}
+
+function formatUkraineEligibleDisplay(rawValue: string): string {
+  return UKRAINE_ELIGIBLE_DISPLAY_LABELS[rawValue] ?? rawValue;
+}
+
 function formatSalaryLine(view: AnalyzedJobView): string {
   const a = view.analysis;
+  const confidenceLabel = SALARY_CONFIDENCE_DISPLAY_LABELS[a.salaryConfidence] ?? a.salaryConfidence;
   if (a.salaryMin === null && a.salaryMax === null) {
     return a.salaryEstimationNote
-      ? `Не указана (Оценка: ${escapeTelegramHtml(a.salaryEstimationNote)}, достоверность: ${a.salaryConfidence})`
+      ? `Не указана (Оценка: ${escapeTelegramHtml(a.salaryEstimationNote)}, достоверность: ${confidenceLabel})`
       : 'Не указана';
   }
 
@@ -46,20 +87,16 @@ function formatSalaryLine(view: AnalyzedJobView): string {
     a.salaryMin !== null && a.salaryMax !== null
       ? `${a.salaryMin}–${a.salaryMax}`
       : String(a.salaryMin ?? a.salaryMax);
-  const period = a.salaryPeriod !== 'unknown' ? `/${a.salaryPeriod}` : '';
-  const grossNet = a.salaryGrossOrNet !== 'unknown' ? ` (${a.salaryGrossOrNet})` : '';
-  const estimateTag = a.salaryEstimated ? ` [ОЦЕНКА, достоверность: ${a.salaryConfidence}]` : '';
+  const period =
+    a.salaryPeriod !== 'unknown'
+      ? (SALARY_PERIOD_DISPLAY_LABELS[a.salaryPeriod] ?? `/${a.salaryPeriod}`)
+      : '';
+  const grossNet =
+    a.salaryGrossOrNet !== 'unknown'
+      ? ` (${SALARY_GROSS_NET_DISPLAY_LABELS[a.salaryGrossOrNet] ?? a.salaryGrossOrNet})`
+      : '';
+  const estimateTag = a.salaryEstimated ? ` [ОЦЕНКА, достоверность: ${confidenceLabel}]` : '';
   return `${escapeTelegramHtml(range)} ${escapeTelegramHtml(currency)}${period}${grossNet}${estimateTag}`.trim();
-}
-
-const UKRAINE_ELIGIBLE_DISPLAY_LABELS: Readonly<Record<string, string>> = {
-  eligible: '✅ Да',
-  not_eligible: '❌ Нет',
-  uncertain: '❓ Неизвестно'
-};
-
-function formatUkraineEligibleDisplay(rawValue: string): string {
-  return UKRAINE_ELIGIBLE_DISPLAY_LABELS[rawValue] ?? rawValue;
 }
 
 export function formatVacancyCardHtml(view: AnalyzedJobView, headerTag?: string): string {
@@ -70,28 +107,40 @@ export function formatVacancyCardHtml(view: AnalyzedJobView, headerTag?: string)
       ? escapeTelegramHtml(a.requiredTechnologies.slice(0, 8).join(', '))
       : 'Неизвестно';
 
+  const allPros = [...a.whyMatches, ...a.whyHireable];
+  const uniquePros = Array.from(new Set(allPros.filter((item) => item && item.trim().length > 0)));
   const pros =
-    a.whyMatches.length > 0
-      ? a.whyMatches.slice(0, 3).map((item) => `• ${escapeTelegramHtml(item)}`).join('\n')
+    uniquePros.length > 0
+      ? uniquePros.slice(0, 3).map((item) => `• ${escapeTelegramHtml(item)}`).join('\n')
       : '• Нет данных';
 
   const consAndRisks = [...a.shortcomingsAndGaps, ...a.redFlags];
+  const uniqueCons = Array.from(new Set(consAndRisks.filter((item) => item && item.trim().length > 0)));
   const consBlock =
-    consAndRisks.length > 0
-      ? consAndRisks.slice(0, 3).map((item) => `• ${escapeTelegramHtml(item)}`).join('\n')
+    uniqueCons.length > 0
+      ? uniqueCons.slice(0, 3).map((item) => `• ${escapeTelegramHtml(item)}`).join('\n')
       : '• Явных недостатков не выявлено (есть неизвестные)';
 
   const gapsBlock =
     a.criticalSkillGaps.length > 0
       ? a.criticalSkillGaps
           .slice(0, 3)
-          .map((gap) => `• ${escapeTelegramHtml(gap.skill)} (${formatSeverityDisplay(gap.severity)})`)
+          .map((gap) => {
+            const noteSuffix = gap.note ? `: ${escapeTelegramHtml(gap.note)}` : '';
+            return `• ${escapeTelegramHtml(gap.skill)} (${formatSeverityDisplay(gap.severity)})${noteSuffix}`;
+          })
           .join('\n')
       : '• Не выявлено';
 
-  const wlbUnknowns =
-    a.workLifeBalanceEvidence.unknownAreas.length > 0
-      ? escapeTelegramHtml(a.workLifeBalanceEvidence.unknownAreas.slice(0, 2).join('; '))
+  const allUnknowns = [
+    ...a.workLifeBalanceEvidence.unknownAreas,
+    ...a.jobQualityEvidence.unknownAreas,
+    ...a.unknownsAndCaveats
+  ];
+  const uniqueUnknowns = Array.from(new Set(allUnknowns.filter((item) => item && item.trim().length > 0)));
+  const unknownsText =
+    uniqueUnknowns.length > 0
+      ? escapeTelegramHtml(uniqueUnknowns.slice(0, 3).join('; '))
       : 'Нет';
 
   const contactsParts: string[] = [];
@@ -105,20 +154,21 @@ export function formatVacancyCardHtml(view: AnalyzedJobView, headerTag?: string)
   const lines = [
     `${headerPrefix}<b>${escapeTelegramHtml(a.jobTitle)}</b> — ${escapeTelegramHtml(a.company)}`,
     `<b>Категория:</b> Приоритет ${view.categoryPriority} | <b>Источник:</b> ${escapeTelegramHtml(a.source)}`,
-    `<b>Формат работы:</b> ${a.workFormat} | <b>Местоположение:</b> ${escapeTelegramHtml(a.location)}`,
+    `<b>Формат работы:</b> ${formatWorkFormatDisplay(a.workFormat)} | <b>Местоположение:</b> ${escapeTelegramHtml(a.location)}`,
     `<b>Работа из Украины:</b> ${formatUkraineEligibleDisplay(a.ukraineEligible)} (${escapeTelegramHtml(a.ukraineEligibilityEvidence)})`,
     `<b>Зарплата:</b> ${formatSalaryLine(view)}`,
     `<b>Уровень и опыт:</b> ${escapeTelegramHtml(a.requiredExperience)} | <b>Английский:</b> ${escapeTelegramHtml(a.englishRequirements)}`,
     '',
     `<b>Оценки:</b> Навыки <b>${a.skillsMatchScore}</b> | Шансы <b>${a.hireabilityScore}</b> | Качество <b>${a.jobQualityScore}</b> | Баланс <b>${a.workLifeBalanceScore}</b>`,
+    a.hireabilityExplanation ? `<b>Шансы на найм:</b> ${escapeTelegramHtml(a.hireabilityExplanation)}` : '',
     `<b>Рекомендация:</b> ${formatRecommendationDisplay(a.overallRecommendation)} — ${escapeTelegramHtml(a.recommendationSummary)}`,
     '',
     `<b>Технологии:</b> ${techs}`,
     `<b>Преимущества:</b>\n${pros}`,
     `<b>Недостатки и риски:</b>\n${consBlock}`,
     `<b>Недостающие навыки:</b>\n${gapsBlock}`,
-    `<b>Неизвестные условия:</b> ${wlbUnknowns}`
-  ];
+    `<b>Неизвестные условия:</b> ${unknownsText}`
+  ].filter((line) => line !== '');
 
   if (contactsParts.length > 0) {
     lines.push(`<b>Контакты:</b> ${escapeTelegramHtml(contactsParts.join(' | '))}`);
