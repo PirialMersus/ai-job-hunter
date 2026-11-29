@@ -131,7 +131,7 @@ export async function runCollectorPipeline(options: {
   const skipCollection = (env.SKIP_COLLECTION ?? '').trim().toLowerCase() === 'true';
   const interItemDelayMs = Math.max(
     0,
-    Number.parseInt(env.AI_INTER_ITEM_DELAY_MS ?? '4000', 10) || 0
+    Number.parseInt(env.AI_INTER_ITEM_DELAY_MS ?? '8000', 10) || 0
   );
 
   try {

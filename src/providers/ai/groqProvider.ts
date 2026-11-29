@@ -81,7 +81,12 @@ export class GroqProvider implements AiAnalysisProvider {
 
       if (!response.ok) {
         const errorText = await response.text().catch(() => '');
-        throw classifyHttpStatusToAiError(this.providerName, response.status, errorText);
+        throw classifyHttpStatusToAiError(
+          this.providerName,
+          response.status,
+          errorText,
+          response.headers
+        );
       }
 
       const payload = (await response.json()) as OpenAiCompatibleResponse;

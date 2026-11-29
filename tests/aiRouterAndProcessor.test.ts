@@ -352,4 +352,88 @@ describe('AiRouter and persistent analysisProcessor', () => {
     const failSummary = await processAnalysisQueueBatch(repository, failingRouter);
     assert.equal(failSummary.failedPermanentlyCount, 1);
   });
+
+  it('waits once on rpm_or_tpm 429 with retryAfterSeconds and skips daily_quota providers for the rest of the run', async () => {
+    let groqCalls = 0;
+    let geminiCalls = 0;
+    const sleptMs: number[] = [];
+
+    const dailyExhaustedGemini: AiAnalysisProvider = {
+      providerName: 'gemini',
+      isEnabled: () => true,
+      isConfigured: () => true,
+      async analyzeVacancy(): Promise<StructuredJobAnalysis> {
+        geminiCalls += 1;
+        throw new AiProviderError({
+          providerName: 'gemini',
+          kind: 'rate_limit',
+          message: 'gemini HTTP 429 (daily_quota): Requests per day limit reached',
+          retryableOnSameProvider: false,
+          fallbackToNextProvider: true,
+          httpStatus: 429,
+          quotaScope: 'daily_quota'
+        });
+      }
+    };
+
+    const tpmGroq: AiAnalysisProvider = {
+      providerName: 'groq',
+      isEnabled: () => true,
+      isConfigured: () => true,
+      async analyzeVacancy(input: AiAnalysisInput): Promise<StructuredJobAnalysis> {
+        groqCalls += 1;
+        if (groqCalls === 1) {
+          throw new AiProviderError({
+            providerName: 'groq',
+            kind: 'rate_limit',
+            message: 'groq HTTP 429 (rpm_or_tpm, retryAfter=12s): Tokens per minute limit',
+            retryableOnSameProvider: true,
+            fallbackToNextProvider: true,
+            httpStatus: 429,
+            retryAfterSeconds: 12,
+            quotaScope: 'rpm_or_tpm'
+          });
+        }
+        return parseAndValidateAiAnalysis(createValidAiJsonString(), input, 'groq');
+      }
+    };
+
+    const router = new AiRouter([dailyExhaustedGemini, tpmGroq], {
+      maxRetriesPerProvider: 0,
+      sleepFn: async (ms) => {
+        sleptMs.push(ms);
+      }
+    });
+
+    const sampleInput: AiAnalysisInput = {
+      job: {
+        sourceId: 's1',
+        sourceName: 'S1',
+        externalId: '1',
+        originalUrl: 'https://example.com/1',
+        title: 'Frontend Developer',
+        company: 'Co',
+        rawDescription: 'React TypeScript',
+        location: 'Remote',
+        workFormatHint: 'remote',
+        employmentTypeHint: 'full_time',
+        salaryTextHint: null,
+        publishedAt: null
+      },
+      canonicalUrl: 'https://example.com/1',
+      priority: 'A',
+      matchedCategoryLabel: 'Frontend',
+      candidateProfile: (await import('../src/domain/candidateProfile.js')).CORE_CANDIDATE_PROFILE,
+      recentFeedbackSummary: null
+    };
+
+    const firstRes = await router.analyzeVacancy(sampleInput);
+    const secondRes = await router.analyzeVacancy(sampleInput);
+
+    assert.equal(firstRes.aiProviderUsed, 'groq');
+    assert.equal(secondRes.aiProviderUsed, 'groq');
+    assert.deepEqual(sleptMs, [13000]);
+    assert.equal(geminiCalls, 1);
+    assert.equal(groqCalls, 3);
+  });
 });

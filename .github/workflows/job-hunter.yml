@@ -52,7 +52,7 @@ jobs:
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || 'openrouter/free' }}
           AI_BATCH_SIZE: ${{ inputs.batch_size || vars.AI_BATCH_SIZE || '10' }}
           SKIP_COLLECTION: ${{ inputs.skip_collection || 'false' }}
-          AI_INTER_ITEM_DELAY_MS: ${{ vars.AI_INTER_ITEM_DELAY_MS || '4000' }}
+          AI_INTER_ITEM_DELAY_MS: ${{ vars.AI_INTER_ITEM_DELAY_MS || '8000' }}
           GREENHOUSE_BOARDS: ${{ vars.GREENHOUSE_BOARDS || '' }}
           LEVER_BOARDS: ${{ vars.LEVER_BOARDS || '' }}
         run: node dist/src/jobs/runCollector.js
