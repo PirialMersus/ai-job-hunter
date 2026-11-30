@@ -4,7 +4,11 @@ import type {
   RawDiscoveredJob,
   StructuredJobAnalysis
 } from '../domain/types.js';
-import { TelegramBotHandler, type TelegramUpdate } from '../providers/telegram/telegramBotHandler.js';
+import {
+  DEFAULT_BOT_COMMANDS,
+  TelegramBotHandler,
+  type TelegramUpdate
+} from '../providers/telegram/telegramBotHandler.js';
 import { TelegramClient } from '../providers/telegram/telegramClient.js';
 import { formatSearchSummaryHtml } from '../providers/telegram/telegramFormatter.js';
 import {
@@ -448,6 +452,15 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
             env.TELEGRAM_ALLOWED_USER_ID
           );
           return jsonResponse({ ok: true, summary }, 200);
+        }
+
+        if (method === 'POST' && path === '/internal/telegram/set_commands') {
+          const telegramClient = new TelegramClient({
+            botToken: env.TELEGRAM_BOT_TOKEN,
+            fetchFn
+          });
+          const success = await telegramClient.setMyCommands(DEFAULT_BOT_COMMANDS);
+          return jsonResponse({ ok: success }, 200);
         }
 
         return jsonResponse({ error: 'Internal endpoint not found' }, 404);

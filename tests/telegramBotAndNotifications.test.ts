@@ -6,7 +6,7 @@ import { collectJobsFromSources } from '../src/core/jobCollector.js';
 import { CORE_CANDIDATE_PROFILE } from '../src/domain/candidateProfile.js';
 import type { JobSourceAdapter } from '../src/domain/interfaces.js';
 import type { RawDiscoveredJob } from '../src/domain/types.js';
-import { TelegramBotHandler } from '../src/providers/telegram/telegramBotHandler.js';
+import { DEFAULT_BOT_COMMANDS, TelegramBotHandler } from '../src/providers/telegram/telegramBotHandler.js';
 import {
   splitTelegramMessage,
   TelegramApiError,
@@ -379,11 +379,30 @@ describe('Telegram bot handler, authorization, feedback, and cover letter drafts
       }
     });
 
+    const registerResult = await bot.registerBotCommands();
+    assert.equal(registerResult, true);
+    assert.equal(DEFAULT_BOT_COMMANDS.length, 8);
+    assert.deepEqual(DEFAULT_BOT_COMMANDS, [
+      { command: 'start', description: 'Запустить бота' },
+      { command: 'help', description: 'Помощь' },
+      { command: 'jobs', description: 'Вакансии' },
+      { command: 'favorites', description: 'Избранное' },
+      { command: 'search', description: 'Запустить поиск' },
+      { command: 'last', description: 'Последний поиск' },
+      { command: 'stats', description: 'Статистика' },
+      { command: 'status', description: 'Состояние системы' }
+    ]);
+
+    const setCommandsCall = calls.find((c) => c.method === 'setMyCommands');
+    assert.ok(setCommandsCall !== undefined);
+    assert.deepEqual(setCommandsCall?.body.commands, DEFAULT_BOT_COMMANDS);
+
     await bot.handleUpdate({
       message: { message_id: 1, from: { id: 123456 }, chat: { id: 123456 }, text: '/start' }
     });
 
-    const startReplyMarkup = calls[0]?.body.reply_markup as {
+    const startCall = calls.find((c) => c.method === 'sendMessage');
+    const startReplyMarkup = startCall?.body.reply_markup as {
       keyboard?: Array<Array<{ text: string }>>;
       resize_keyboard?: boolean;
       is_persistent?: boolean;
@@ -397,27 +416,45 @@ describe('Telegram bot handler, authorization, feedback, and cover letter drafts
       [{ text: '🔄 Запустить поиск' }, { text: '📊 Статистика' }]
     ]);
 
-    const buttonToExpectedAction: Array<[string, string]> = [
+    const inputToExpectedAction: Array<[string, string]> = [
       ['💼 Вакансии', 'command_recent'],
       ['⭐ Избранное', 'command_saved'],
       ['📊 Статистика', 'command_stats'],
       ['🟢 Состояние', 'command_status'],
       ['📊 Последний поиск', 'command_last_run'],
       ['🔄 Запустить поиск', 'command_run_now'],
-      ['❓ Помощь', 'command_help']
+      ['❓ Помощь', 'command_help'],
+      ['/jobs', 'command_recent'],
+      ['/favorites', 'command_saved'],
+      ['/search', 'command_run_now'],
+      ['/last', 'command_last_run'],
+      ['/recent', 'command_recent'],
+      ['/saved', 'command_saved'],
+      ['/run_now', 'command_run_now'],
+      ['/last_run', 'command_last_run'],
+      ['/stats', 'command_stats'],
+      ['/status', 'command_status'],
+      ['/help', 'command_help']
     ];
 
-    for (const [buttonText, expectedAction] of buttonToExpectedAction) {
+    for (const [inputText, expectedAction] of inputToExpectedAction) {
       const result = await bot.handleUpdate({
-        message: { message_id: 2, from: { id: 123456 }, chat: { id: 123456 }, text: buttonText }
+        message: { message_id: 2, from: { id: 123456 }, chat: { id: 123456 }, text: inputText }
       });
       assert.equal(result.action, expectedAction);
     }
 
-    assert.equal(manualDispatchCalled, 1);
+    assert.equal(manualDispatchCalled, 3);
 
-    const recentCall = calls[1];
-    const recentInlineMarkup = recentCall?.body.reply_markup as {
+    const recentCalls = calls.filter(
+      (c) =>
+        c.method === 'sendMessage' &&
+        typeof c.body.reply_markup === 'object' &&
+        c.body.reply_markup !== null &&
+        'inline_keyboard' in c.body.reply_markup
+    );
+    assert.ok(recentCalls.length > 0);
+    const recentInlineMarkup = recentCalls[0]?.body.reply_markup as {
       inline_keyboard?: Array<Array<{ text: string }>>;
     };
     assert.equal(

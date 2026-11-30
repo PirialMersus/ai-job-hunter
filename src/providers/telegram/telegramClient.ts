@@ -20,7 +20,17 @@ export interface ReplyKeyboardMarkup {
   is_persistent?: boolean;
 }
 
-export type TelegramReplyMarkup = InlineKeyboardMarkup | ReplyKeyboardMarkup;
+export interface TelegramReplyMarkup {
+  inline_keyboard?: InlineKeyboardButton[][];
+  keyboard?: ReplyKeyboardButton[][];
+  resize_keyboard?: boolean;
+  is_persistent?: boolean;
+}
+
+export interface BotCommand {
+  command: string;
+  description: string;
+}
 
 export interface TelegramSendMessageResult {
   messageId: number;
@@ -268,5 +278,10 @@ export class TelegramClient {
       callback_query_id: callbackQueryId,
       ...(text ? { text } : {})
     });
+  }
+
+  async setMyCommands(commands: readonly BotCommand[]): Promise<boolean> {
+    const result = await this.callMethod<boolean>('setMyCommands', { commands });
+    return Boolean(result);
   }
 }

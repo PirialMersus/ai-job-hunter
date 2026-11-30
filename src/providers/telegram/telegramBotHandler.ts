@@ -5,7 +5,7 @@ import {
   type CoverLetterAiCompleter
 } from '../../core/coverLetterGenerator.js';
 import type { D1JobRepository } from '../../worker/d1Repository.js';
-import type { TelegramClient } from './telegramClient.js';
+import type { BotCommand, TelegramClient } from './telegramClient.js';
 import {
   escapeTelegramHtml,
   formatLastRunHtml,
@@ -80,6 +80,17 @@ const REPLY_BUTTON_TO_COMMAND: Readonly<Record<string, string>> = {
   [REPLY_BUTTON_LABELS.HELP]: '/help'
 };
 
+export const DEFAULT_BOT_COMMANDS: readonly BotCommand[] = [
+  { command: 'start', description: 'Запустить бота' },
+  { command: 'help', description: 'Помощь' },
+  { command: 'jobs', description: 'Вакансии' },
+  { command: 'favorites', description: 'Избранное' },
+  { command: 'search', description: 'Запустить поиск' },
+  { command: 'last', description: 'Последний поиск' },
+  { command: 'stats', description: 'Статистика' },
+  { command: 'status', description: 'Состояние системы' }
+];
+
 export class TelegramBotHandler {
   private readonly allowedUserId: string;
   private readonly repository: D1JobRepository;
@@ -135,10 +146,15 @@ export class TelegramBotHandler {
     return { handled: false, authorized: true, action: 'ignored_empty_update' };
   }
 
+  async registerBotCommands(): Promise<boolean> {
+    return await this.telegramClient.setMyCommands(DEFAULT_BOT_COMMANDS);
+  }
+
   private async handleCommand(chatId: number, command: string): Promise<BotHandleResult> {
     const mainKeyboard = buildMainReplyKeyboard();
 
     if (command === '/start') {
+      await this.registerBotCommands().catch(() => false);
       await this.telegramClient.sendMessage(
         chatId,
         [
@@ -157,30 +173,31 @@ export class TelegramBotHandler {
         chatId,
         [
           '<b>📋 Доступные команды:</b>',
-          '/recent — Просмотр вакансий с пагинацией и фильтрами',
-          '/saved — Сохранённые вакансии',
-          '/last_run — Статус и статистика последнего поиска',
-          '/stats — Общая статистика поиска и анализа',
-          '/status — Источники, очередь AI и состояние',
-          '/run_now — Запустить сбор вакансий вручную',
-          '/help — Показать это сообщение'
+          '/start — Запустить бота',
+          '/help — Помощь',
+          '/jobs — Вакансии (или /recent)',
+          '/favorites — Избранное (или /saved)',
+          '/search — Запустить поиск (или /run_now)',
+          '/last — Последний поиск (или /last_run)',
+          '/stats — Статистика',
+          '/status — Состояние системы'
         ].join('\n'),
         { replyMarkup: mainKeyboard }
       );
       return { handled: true, authorized: true, action: 'command_help' };
     }
 
-    if (command === '/recent') {
+    if (command === '/recent' || command === '/jobs') {
       await this.sendVacanciesListPage(chatId, 'all', 1);
       return { handled: true, authorized: true, action: 'command_recent' };
     }
 
-    if (command === '/saved') {
+    if (command === '/saved' || command === '/favorites') {
       await this.sendVacanciesListPage(chatId, 'saved', 1);
       return { handled: true, authorized: true, action: 'command_saved' };
     }
 
-    if (command === '/last_run') {
+    if (command === '/last_run' || command === '/last') {
       const lastRun = await this.repository.getLastTaskRun();
       await this.telegramClient.sendMessage(chatId, formatLastRunHtml(lastRun), {
         replyMarkup: mainKeyboard
@@ -208,7 +225,7 @@ export class TelegramBotHandler {
       return { handled: true, authorized: true, action: 'command_status' };
     }
 
-    if (command === '/run_now') {
+    if (command === '/run_now' || command === '/search') {
       if (!this.onManualDispatchRequest) {
         await this.telegramClient.sendMessage(chatId, 'Ручной запуск не подключён.', {
           replyMarkup: mainKeyboard

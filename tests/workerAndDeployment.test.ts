@@ -28,10 +28,16 @@ function createTestEnv(db: InMemoryD1Database): WorkerEnv {
 }
 
 describe('Cloudflare Worker routes, Telegram webhook, Internal API, and Cron', () => {
-  it('handles /health, rejects unauthorized webhook and internal requests', async () => {
+  it('handles /health, rejects unauthorized webhook and internal requests, and registers bot commands', async () => {
     const db = new InMemoryD1Database();
     const env = createTestEnv(db);
-    const worker = createWorkerApp();
+    const requestedUrls: string[] = [];
+    const worker = createWorkerApp({
+      fetchFn: (async (url) => {
+        requestedUrls.push(String(url));
+        return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+      }) as typeof fetch
+    });
 
     const healthRes = await worker.fetch(new Request('https://worker.test/health'), env);
     assert.equal(healthRes.status, 200);
@@ -54,6 +60,18 @@ describe('Cloudflare Worker routes, Telegram webhook, Internal API, and Cron', (
       env
     );
     assert.equal(badInternalRes.status, 401);
+
+    const setCommandsRes = await worker.fetch(
+      new Request('https://worker.test/internal/telegram/set_commands', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env.INTERNAL_API_SECRET}` }
+      }),
+      env
+    );
+    assert.equal(setCommandsRes.status, 200);
+    const setCommandsBody = (await setCommandsRes.json()) as { ok?: boolean };
+    assert.equal(setCommandsBody.ok, true);
+    assert.equal(requestedUrls.some((url) => url.includes('/setMyCommands')), true);
   });
 
   it('deduplicates repeated Telegram webhook update_id and enforces payload size limit', async () => {
@@ -87,7 +105,7 @@ describe('Cloudflare Worker routes, Telegram webhook, Internal API, and Cron', (
       env
     );
     assert.equal(firstRes.status, 200);
-    assert.equal(tgCalls, 1);
+    assert.equal(tgCalls, 2);
 
     const duplicateRes = await worker.fetch(
       new Request('https://worker.test/telegram/webhook', {
@@ -103,7 +121,7 @@ describe('Cloudflare Worker routes, Telegram webhook, Internal API, and Cron', (
     const duplicateBody = (await duplicateRes.json()) as { deduplicated?: boolean };
     assert.equal(duplicateRes.status, 200);
     assert.equal(duplicateBody.deduplicated, true);
-    assert.equal(tgCalls, 1);
+    assert.equal(tgCalls, 2);
 
     const oversizedRes = await worker.fetch(
       new Request('https://worker.test/telegram/webhook', {
