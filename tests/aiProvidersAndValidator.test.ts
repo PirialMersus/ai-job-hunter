@@ -221,7 +221,7 @@ describe('aiAnalysisValidator and AI providers', () => {
       apiKey: 'test-groq-key',
       fetchFn: (async (_url, init) => {
         const body = JSON.parse(String(init?.body)) as { model?: string };
-        assert.equal(body.model, 'llama-3.3-70b-versatile');
+        assert.equal(body.model, 'openai/gpt-oss-20b');
         return new Response('Rate limit reached. Please try again in 14.2s.', { status: 429 });
       }) as typeof fetch
     });

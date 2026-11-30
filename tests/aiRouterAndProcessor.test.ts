@@ -597,6 +597,87 @@ describe('AiRouter and persistent analysisProcessor', () => {
     assert.match(row.ai_analysis_json, /"aiProviderUsed":"groq"/);
   });
 
+  it('switches to Groq on Gemini HTTP 503 high demand spike and completes analysis', async () => {
+    const db = new InMemoryD1Database();
+    const repository = new D1JobRepository(db);
+
+    await collectJobsFromSources(
+      [
+        {
+          sourceId: 'src-503',
+          sourceName: 'Source503',
+          sourceType: 'api',
+          async fetchLatestJobs() {
+            return [
+              {
+                sourceId: 'src-503',
+                sourceName: 'Source503',
+                externalId: 'job-503-1',
+                originalUrl: 'https://example.com/503-1',
+                title: 'Middle React Engineer',
+                company: 'SpikeCo',
+                rawDescription: 'React TypeScript',
+                location: 'Remote',
+                workFormatHint: 'remote',
+                employmentTypeHint: 'full_time',
+                salaryTextHint: '$2500',
+                publishedAt: null
+              }
+            ];
+          }
+        }
+      ],
+      repository
+    );
+
+    let geminiCalls = 0;
+    let groqCalls = 0;
+
+    const gemini503Provider: AiAnalysisProvider = {
+      providerName: 'gemini',
+      isEnabled: () => true,
+      isConfigured: () => true,
+      async analyzeVacancy(): Promise<StructuredJobAnalysis> {
+        geminiCalls += 1;
+        throw new AiProviderError({
+          providerName: 'gemini',
+          kind: 'http_error',
+          httpStatus: 503,
+          message: 'gemini server error (HTTP 503): This model is currently experiencing high demand.',
+          retryableOnSameProvider: true,
+          fallbackToNextProvider: true
+        });
+      }
+    };
+
+    const groqFallbackProvider: AiAnalysisProvider = {
+      providerName: 'groq',
+      isEnabled: () => true,
+      isConfigured: () => true,
+      async analyzeVacancy(input: AiAnalysisInput): Promise<StructuredJobAnalysis> {
+        groqCalls += 1;
+        return parseAndValidateAiAnalysis(createValidAiJsonString(), input, 'groq:openai/gpt-oss-20b');
+      }
+    };
+
+    const router = new AiRouter([gemini503Provider, groqFallbackProvider], {
+      maxRetriesPerProvider: 1,
+      baseBackoffMs: 0
+    });
+
+    const summary = await processAnalysisQueueBatch(repository, router, { batchSize: 5 });
+    assert.equal(geminiCalls, 2);
+    assert.equal(groqCalls, 1);
+    assert.equal(summary.analyzedCount, 1);
+    assert.equal(summary.stoppedDueToQuotaExhaustion, false);
+
+    const row = db.rawDatabase
+      .prepare('SELECT status, ai_analysis_json FROM jobs LIMIT 1')
+      .get() as { status: string; ai_analysis_json: string };
+    assert.equal(row.status, 'analyzed');
+    assert.match(row.ai_analysis_json, /"aiProviderUsed":"groq:openai\/gpt-oss-20b"/);
+  });
+
   it('keeps vacancy in analysis queue without losing it when Gemini 429 and Groq returns unrepairable JSON', async () => {
     const db = new InMemoryD1Database();
     const repository = new D1JobRepository(db);

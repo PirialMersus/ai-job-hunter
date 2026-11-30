@@ -17,7 +17,9 @@ import { DjinniRssSourceAdapter } from '../providers/sources/djinniRssSource.js'
 import { DouRssSourceAdapter } from '../providers/sources/douRssSource.js';
 import { GreenhouseSourceAdapter } from '../providers/sources/greenhouseSource.js';
 import { HimalayasSourceAdapter } from '../providers/sources/himalayasSource.js';
+import { JobicySourceAdapter } from '../providers/sources/jobicySource.js';
 import { LeverSourceAdapter } from '../providers/sources/leverSource.js';
+import { RemoteOkSourceAdapter } from '../providers/sources/remoteOkSource.js';
 import { RemotiveSourceAdapter } from '../providers/sources/remotiveSource.js';
 import { WorkerInternalApiClient } from './internalApiClient.js';
 
@@ -58,7 +60,9 @@ export function buildConfiguredSources(env: NodeJS.ProcessEnv): JobSourceAdapter
     new DjinniRssSourceAdapter(),
     new ArbeitnowSourceAdapter(),
     new HimalayasSourceAdapter(),
-    new RemotiveSourceAdapter()
+    new RemotiveSourceAdapter(),
+    new RemoteOkSourceAdapter(),
+    new JobicySourceAdapter()
   ];
 
   for (const board of parseBoardList(env.GREENHOUSE_BOARDS)) {
@@ -225,7 +229,7 @@ export async function runCollectorPipeline(options: {
         }),
         new GroqProvider({
           apiKey: env.GROQ_API_KEY,
-          modelName: env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+          modelName: env.GROQ_MODEL || 'openai/gpt-oss-20b',
           timeoutMs: 30000
         }),
         new OpenRouterProvider({
