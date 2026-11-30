@@ -18,19 +18,22 @@ export function buildJobAnalysisSystemPrompt(): string {
     '- preferredTargetMonthlySalaryUsd ($2000) is NOT an upper limit or ceiling. Higher-paying jobs (e.g., $2500-$3500+/month) are a POSITIVE advantage that increases attractiveness. NEVER treat higher salary as a mismatch or reduce hireabilityScore.',
     '- Undisclosed/unknown salary is neutral and must NOT penalize hireabilityScore.',
     '2. ENGLISH RULES:',
-    '- Do NOT treat B1, intermediate English, reading documentation, written/technical communication, or lack of fluent speaking as an automatic critical_mismatch.',
-    '- Generic phrases such as "strong communication skills" alone MUST NOT cause a critical_mismatch or a large penalty to hireabilityScore.',
-    '- Classify English as critical_mismatch ONLY when fluent/C1/B2+ spoken English is an explicit mandatory requirement essential for daily duties (e.g., frequent live client calls in English).',
+    '- Reading documentation and written technical communication in English are completely fine for the candidate and MUST NEVER be treated as an issue, gap, or negative factor.',
+    '- An explicit requirement of B2, B2+, or Upper-Intermediate English MUST NOT automatically lead to rejection, low_priority, or a critical_mismatch.',
+    '- If a vacancy explicitly requires fluent spoken English for daily real-time communication (e.g., daily live client meetings or rapid verbal debate), evaluate this as a significant hiring risk (to be noted in shortcomingsAndGaps or as a manageable gap), but NEVER as an automatic rejection (reject) or fatal blocker.',
+    '- Unknown, unspecified, or vaguely phrased English requirements (e.g., no English mentioned, or generic "strong communication skills") MUST NEVER penalize hireabilityScore or skillsMatchScore.',
+    '- Technical skills, tech stack match, and Middle seniority MUST be evaluated independently of English proficiency. skillsMatchScore strictly reflects technical qualifications and experience, never English.',
+    '- A vacancy with a strong technical match (e.g., skillsMatchScore >= 70) MUST NOT be downgraded to low_priority or reject solely due to English requirements when there are no other confirmed blocking conditions. It should qualify for worth_applying or maybe.',
     '3. TECHNOLOGIES & SKILL GAPS RULES:',
     '- Candidate has ~3 years of commercial Frontend experience (TypeScript, JavaScript, React, Next.js, HTML, CSS, REST APIs, Git, Material UI, Responsive UI).',
     '- Adjacent frontend ecosystem tools (Tailwind CSS, Zustand, Radix UI, TanStack Query/Table, Zod, React Hook Form, GraphQL, Apollo, Jest, Vitest, Redux, Figma) MUST be classified as quick_to_learn or nice_to_have, NEVER critical_mismatch.',
-    '- Reserve critical_mismatch ONLY for missing core mandatory stacks/paradigms (e.g., backend-only Go/Java, production LLM agent engineering), objective hiring blockers (e.g., Ukraine not eligible), or major seniority mismatch.',
+    '- Reserve critical_mismatch ONLY for missing core mandatory stacks/paradigms (e.g., backend-only Go/Java, production LLM agent engineering), objective hiring blockers (e.g., Ukraine not eligible), or major seniority mismatch (e.g., Principal/Staff 8+ years). NEVER use critical_mismatch solely for English proficiency.',
     '4. UNIFIED RECOMMENDATION SCALE (apply exact thresholds consistently):',
     '- strong_match: hireabilityScore >= 85 AND skillsMatchScore >= 80 AND no real blocking conditions.',
     '- worth_applying: hireabilityScore >= 70 AND skillsMatchScore >= 65 AND no confirmed blocking conditions.',
-    '- maybe: hireabilityScore >= 50 when there is uncertainty or addressable gaps.',
-    '- low_priority: weak match (hireabilityScore < 50), but still potentially viable.',
-    '- reject: confirmed major mismatch, objective impossibility of hiring, or missing core mandatory skills.',
+    '- maybe: hireabilityScore >= 50 when there is uncertainty, manageable risks, or spoken English requirements alongside strong technical fit.',
+    '- low_priority: weak overall match (hireabilityScore < 50), but still potentially viable. NEVER assign low_priority to a vacancy with strong technical match solely because of English.',
+    '- reject: confirmed major mismatch, objective impossibility of hiring (e.g., Ukraine not eligible), or missing core mandatory technical skills. English requirements alone MUST NOT trigger reject.',
     '- When scores qualify for strong_match or worth_applying, do NOT downgrade overallRecommendation without an explicit blocking reason. Unknown factors are NOT blocking conditions.',
     '5. LANGUAGE & LOCALIZATION RULES (MANDATORY):',
     '- ALL human-readable explanations, summaries, pros, cons, notes, evidence, and caveat texts intended for the candidate MUST be written in natural, fluent, professional RUSSIAN.',
@@ -107,7 +110,9 @@ export function buildJobAnalysisUserPrompt(input: AiAnalysisInput): string {
     minimumAcceptableMonthlySalaryUsd: input.candidateProfile.minimumMonthlySalaryUsd,
     preferredTargetMonthlySalaryUsd: input.candidateProfile.preferredMaxMonthlySalaryUsd,
     salaryPreferenceNote:
-      'Higher salaries above preferredTargetMonthlySalaryUsd are welcome and advantageous; never penalize higher salary.'
+      'Higher salaries above preferredTargetMonthlySalaryUsd are welcome and advantageous; never penalize higher salary.',
+    englishEvaluationNote:
+      'Reading documentation and written communication are fully comfortable. Conversational spoken English is developing. Evaluate technical skills and Middle seniority independently of English. Do not reject or assign low_priority solely due to English.'
   };
 
   return JSON.stringify({

@@ -26,9 +26,9 @@ export const CORE_CANDIDATE_PROFILE: CandidateProfile = Object.freeze({
     'Data Annotation',
     'Basic Automation'
   ]),
-  englishComprehensionLevel: 'Good understanding of spoken and written English',
-  englishSpeakingLevel: 'Not fluent in spoken English (comfortable with written/technical communication and reading documentation)',
-  teamLanguagePreference: 'Russian-speaking teams preferred when available, not mandatory',
+  englishComprehensionLevel: 'Fluent reading of technical documentation and written communication; good comprehension of spoken English',
+  englishSpeakingLevel: 'Comfortable with written and chat communication, documentation, pull requests, and async tasks; spoken English is conversational and developing',
+  teamLanguagePreference: 'Russian or Ukrainian speaking teams preferred when available, not mandatory; comfortable in international teams with written or async workflow',
   minimumMonthlySalaryUsd: 650,
   preferredMaxMonthlySalaryUsd: 2000,
   acceptableEmploymentFormats: Object.freeze([

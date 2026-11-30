@@ -44,8 +44,13 @@ describe('AI scoring rules, candidate profile, and Gemini/Groq prompt consistenc
     assert.match(systemPrompt, /NOT an upper limit or ceiling/i);
     assert.match(systemPrompt, /NEVER treat higher salary as a mismatch/i);
     assert.match(systemPrompt, /Undisclosed\/unknown salary is neutral/i);
-    assert.match(systemPrompt, /Do NOT treat B1, intermediate English/i);
-    assert.match(systemPrompt, /strong communication skills/i);
+    assert.match(systemPrompt, /Reading documentation and written technical communication in English are completely fine/i);
+    assert.match(systemPrompt, /An explicit requirement of B2, B2\+, or Upper-Intermediate English MUST NOT automatically lead to rejection/i);
+    assert.match(systemPrompt, /fluent spoken English for daily real-time communication/i);
+    assert.match(systemPrompt, /evaluate this as a significant hiring risk.*NEVER as an automatic rejection/i);
+    assert.match(systemPrompt, /Unknown, unspecified, or vaguely phrased English requirements.*MUST NEVER penalize/i);
+    assert.match(systemPrompt, /evaluated independently of English proficiency/i);
+    assert.match(systemPrompt, /strong technical match.*MUST NOT be downgraded to low_priority or reject solely due to English/i);
     assert.match(systemPrompt, /Tailwind CSS, Zustand, Radix UI, TanStack/i);
     assert.match(systemPrompt, /quick_to_learn or nice_to_have, NEVER critical_mismatch/i);
     assert.match(systemPrompt, /strong_match: hireabilityScore >= 85 AND skillsMatchScore >= 80/);
@@ -57,6 +62,8 @@ describe('AI scoring rules, candidate profile, and Gemini/Groq prompt consistenc
     assert.match(systemPrompt, /DO NOT TRANSLATE: job titles, company names, technology names/);
 
     assert.match(userPrompt, /Higher salaries above preferredTargetMonthlySalaryUsd are welcome/);
+    assert.match(userPrompt, /Reading documentation and written communication are fully comfortable/);
+    assert.match(userPrompt, /Evaluate technical skills and Middle seniority independently of English/);
     assert.equal(userPrompt.includes('"preferredMaxMonthlySalaryUsd"'), false);
 
     const longDescInput = createInput({
@@ -272,5 +279,153 @@ describe('AI scoring rules, candidate profile, and Gemini/Groq prompt consistenc
     assert.match(cardHtml, /<b>Неизвестные условия:<\/b>.*Детали соцпакета не раскрыты/);
     assert.match(cardHtml, /<b>Неизвестные условия:<\/b>.*Не указана продолжительность испытательного срока/);
     assert.match(cardHtml, /<b>Senior Frontend Engineer \(React\)<\/b> — Innovatech Corp/);
+  });
+
+  it('evaluates English according to guidelines without false rejections or low_priority downgrades', async () => {
+    const basePayload = JSON.parse(createValidAiJsonString()) as Record<string, unknown>;
+
+    const writtenOnlyPayload = {
+      ...basePayload,
+      englishRequirements: 'Reading technical documentation, written task tracking and code reviews in English',
+      skillsMatchScore: 90,
+      hireabilityScore: 88,
+      criticalSkillGaps: [],
+      shortcomingsAndGaps: [],
+      overallRecommendation: 'strong_match'
+    };
+
+    const b2RequirementPayload = {
+      ...basePayload,
+      englishRequirements: 'B2+ English level',
+      skillsMatchScore: 85,
+      hireabilityScore: 78,
+      criticalSkillGaps: [],
+      shortcomingsAndGaps: ['Требуется уверенный уровень B2 для возможных межкомандных синхронизаций'],
+      overallRecommendation: 'worth_applying'
+    };
+
+    const dailySpokenEnglishPayload = {
+      ...basePayload,
+      englishRequirements: 'Fluent spoken English for daily real-time meetings with US product team',
+      skillsMatchScore: 88,
+      hireabilityScore: 68,
+      criticalSkillGaps: [
+        {
+          skill: 'Spoken English',
+          severity: 'nice_to_have',
+          note: 'Требуется регулярная устная разговорная практика на дейли'
+        }
+      ],
+      shortcomingsAndGaps: [
+        'Существенный риск: ежедневные созвоны на английском в реальном времени потребуют языковой адаптации'
+      ],
+      overallRecommendation: 'maybe'
+    };
+
+    const unspecifiedEnglishPayload = {
+      ...basePayload,
+      englishRequirements: 'Не указано в описании вакансии',
+      skillsMatchScore: 88,
+      hireabilityScore: 84,
+      criticalSkillGaps: [],
+      unknownsAndCaveats: ['Требования к разговорному английскому не конкретизированы'],
+      overallRecommendation: 'worth_applying'
+    };
+
+    const strongTechnicalWithEnglishGapPayload = {
+      ...basePayload,
+      englishRequirements: 'Upper-Intermediate / Advanced spoken English',
+      skillsMatchScore: 92,
+      hireabilityScore: 72,
+      criticalSkillGaps: [],
+      shortcomingsAndGaps: ['Потребуется подтвердить разговорный английский на техническом интервью'],
+      overallRecommendation: 'worth_applying'
+    };
+
+    const mockProvider = new GroqProvider({
+      apiKey: 'q-key',
+      fetchFn: (async (url, init) => {
+        const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: string }> };
+        const userContent = body.messages[1]?.content ?? '';
+        let chosenPayload: Record<string, unknown> = writtenOnlyPayload;
+
+        if (userContent.includes('Daily live spoken standups')) {
+          chosenPayload = dailySpokenEnglishPayload;
+        } else if (userContent.includes('B2+ English level required')) {
+          chosenPayload = b2RequirementPayload;
+        } else if (userContent.includes('Middle Frontend Developer (React, Next.js). Remote Ukraine.')) {
+          chosenPayload = unspecifiedEnglishPayload;
+        } else if (userContent.includes('Senior-like React, TypeScript, Next.js master')) {
+          chosenPayload = strongTechnicalWithEnglishGapPayload;
+        }
+
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: JSON.stringify(chosenPayload) } }] }),
+          { status: 200 }
+        );
+      }) as typeof fetch
+    });
+
+    const writtenResult = await mockProvider.analyzeVacancy(
+      createInput({
+        externalId: 'written-job',
+        rawDescription: 'React, TypeScript, documentation and written communication in English.'
+      })
+    );
+    assert.equal(writtenResult.overallRecommendation, 'strong_match');
+    assert.equal(
+      writtenResult.criticalSkillGaps.some((g) => g.skill.toLowerCase().includes('english')),
+      false
+    );
+
+    const b2Result = await mockProvider.analyzeVacancy(
+      createInput({
+        externalId: 'b2-job',
+        rawDescription: 'React, TypeScript, Next.js. B2+ English level required.'
+      })
+    );
+    assert.equal(b2Result.overallRecommendation, 'worth_applying');
+    assert.notEqual(String(b2Result.overallRecommendation), 'reject');
+    assert.notEqual(String(b2Result.overallRecommendation), 'low_priority');
+    assert.equal(
+      b2Result.criticalSkillGaps.some((g) => g.severity === 'critical_mismatch'),
+      false
+    );
+
+    const spokenResult = await mockProvider.analyzeVacancy(
+      createInput({
+        externalId: 'daily-speaking-job',
+        rawDescription: 'Middle React Dev. Daily live spoken standups with US client.'
+      })
+    );
+    assert.equal(spokenResult.overallRecommendation, 'maybe');
+    assert.notEqual(String(spokenResult.overallRecommendation), 'reject');
+    assert.notEqual(String(spokenResult.overallRecommendation), 'low_priority');
+    assert.ok(spokenResult.shortcomingsAndGaps.some((gap) => gap.includes('ежедневные созвоны')));
+    assert.equal(
+      spokenResult.criticalSkillGaps.some((g) => g.severity === 'critical_mismatch'),
+      false
+    );
+
+    const unspecifiedResult = await mockProvider.analyzeVacancy(
+      createInput({
+        externalId: 'unspecified-job',
+        rawDescription: 'Middle Frontend Developer (React, Next.js). Remote Ukraine.'
+      })
+    );
+    assert.equal(unspecifiedResult.hireabilityScore, 84);
+    assert.equal(unspecifiedResult.skillsMatchScore, 88);
+    assert.equal(unspecifiedResult.overallRecommendation, 'worth_applying');
+
+    const strongTechResult = await mockProvider.analyzeVacancy(
+      createInput({
+        externalId: 'strong-tech-job',
+        rawDescription: 'Senior-like React, TypeScript, Next.js master. Upper-Intermediate English.'
+      })
+    );
+    assert.equal(strongTechResult.skillsMatchScore, 92);
+    assert.equal(strongTechResult.overallRecommendation, 'worth_applying');
+    assert.notEqual(String(strongTechResult.overallRecommendation), 'low_priority');
+    assert.notEqual(String(strongTechResult.overallRecommendation), 'reject');
   });
 });
