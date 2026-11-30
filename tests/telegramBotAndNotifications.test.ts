@@ -390,7 +390,12 @@ describe('Telegram bot handler, authorization, feedback, and cover letter drafts
     };
     assert.equal(startReplyMarkup?.is_persistent, true);
     assert.equal(startReplyMarkup?.resize_keyboard, true);
-    assert.equal(startReplyMarkup?.keyboard?.flat().length, 7);
+    assert.equal(startReplyMarkup?.keyboard?.length, 2);
+    assert.equal(startReplyMarkup?.keyboard?.flat().length, 4);
+    assert.deepEqual(startReplyMarkup?.keyboard, [
+      [{ text: '💼 Вакансии' }, { text: '⭐ Избранное' }],
+      [{ text: '🔄 Запустить поиск' }, { text: '📊 Статистика' }]
+    ]);
 
     const buttonToExpectedAction: Array<[string, string]> = [
       ['💼 Вакансии', 'command_recent'],
@@ -700,7 +705,7 @@ describe('Telegram notifications, Europe/Kyiv digest, message splitting, and API
     assert.equal(sameDaySecondRun.sent, false);
 
     const emptyDigestHtml = formatDailyDigestHtml([], '2026-11-28');
-    assert.match(emptyDigestHtml, /Новых проанализированных вакансий/);
+    assert.match(emptyDigestHtml, /Подходящих вакансий/);
   });
 
   it('retries Telegram 429 errors and splits messages exceeding 4096 characters', async () => {
@@ -749,5 +754,96 @@ describe('Telegram notifications, Europe/Kyiv digest, message splitting, and API
     assert.match(html, /Качество <b>74<\/b>/);
     assert.match(html, /Баланс <b>65<\/b>/);
     assert.match(html, /Неизвестные условия:/);
+  });
+
+  it('excludes reject, not_eligible, low scores, and critical blockers from daily digest', async () => {
+    const db = new InMemoryD1Database();
+    const repository = new D1JobRepository(db);
+
+    const goodJobId = await seedAnalyzedJob(repository, {
+      idSuffix: 'good-dig',
+      title: 'React Middle Engineer',
+      company: 'GoodCo',
+      priority: 'A',
+      skillsMatchScore: 82,
+      hireabilityScore: 78,
+      jobQualityScore: 75,
+      ukraineEligible: 'eligible'
+    });
+
+    const rejectJobId = await seedAnalyzedJob(repository, {
+      idSuffix: 'reject-dig',
+      title: 'Angular Senior Lead',
+      company: 'BadRejectCo',
+      priority: 'A',
+      skillsMatchScore: 90,
+      hireabilityScore: 30,
+      jobQualityScore: 70,
+      ukraineEligible: 'eligible'
+    });
+
+    const notEligibleJobId = await seedAnalyzedJob(repository, {
+      idSuffix: 'not-el-dig',
+      title: 'Frontend Onsite DE',
+      company: 'GermanyCo',
+      priority: 'A',
+      skillsMatchScore: 85,
+      hireabilityScore: 70,
+      jobQualityScore: 70,
+      ukraineEligible: 'not_eligible'
+    });
+
+    const lowScoreJobId = await seedAnalyzedJob(repository, {
+      idSuffix: 'low-dig',
+      title: 'Low Score Junior',
+      company: 'LowCo',
+      priority: 'A',
+      skillsMatchScore: 40,
+      hireabilityScore: 35,
+      jobQualityScore: 60,
+      ukraineEligible: 'eligible'
+    });
+
+    const criticalGapJobId = await seedAnalyzedJob(repository, {
+      idSuffix: 'crit-dig',
+      title: 'Army Frontend Specialist',
+      company: 'BattalionCo',
+      priority: 'A',
+      skillsMatchScore: 95,
+      hireabilityScore: 55,
+      jobQualityScore: 70,
+      ukraineEligible: 'eligible'
+    });
+
+    const rejectAnalysis = (await repository.getAnalyzedJobViewById(rejectJobId))!.analysis;
+    rejectAnalysis.overallRecommendation = 'reject';
+    await repository.saveAnalysisResult(rejectJobId, rejectAnalysis);
+
+    const criticalAnalysis = (await repository.getAnalyzedJobViewById(criticalGapJobId))!.analysis;
+    criticalAnalysis.criticalSkillGaps = [
+      { skill: 'Military Service', severity: 'critical_mismatch', note: 'Mobilization required' }
+    ];
+    await repository.saveAnalysisResult(criticalGapJobId, criticalAnalysis);
+
+    const settings = await repository.getNotificationSettings();
+    const digestCandidates = await repository.getPendingDailyDigestJobs(settings);
+
+    assert.equal(digestCandidates.length, 1);
+    assert.equal(digestCandidates[0]!.jobId, goodJobId);
+    assert.equal(digestCandidates[0]!.company, 'GoodCo');
+
+    const { client, calls } = createMockTelegramClient();
+    const digestSummary = await sendDailyDigestIfDue(repository, client, 123456, {
+      now: new Date('2026-11-27T07:15:00Z')
+    });
+
+    assert.equal(digestSummary.sent, true);
+    assert.equal(digestSummary.jobsIncluded, 1);
+    const sentText = String(calls[0]?.body.text ?? '');
+    assert.match(sentText, /React Middle Engineer/);
+    assert.ok(!sentText.includes('BadRejectCo'));
+    assert.ok(!sentText.includes('GermanyCo'));
+    assert.ok(!sentText.includes('LowCo'));
+    assert.ok(!sentText.includes('BattalionCo'));
   });
 });

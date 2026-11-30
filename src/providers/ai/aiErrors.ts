@@ -40,15 +40,21 @@ export class AiProviderError extends Error {
   }
 }
 
-function parseRetryAfterSeconds(headers?: Headers): number | null {
-  if (!headers) {
-    return null;
+function parseRetryAfterSeconds(headers?: Headers, detailText = ''): number | null {
+  if (headers) {
+    const retryAfterRaw = headers.get('retry-after');
+    if (retryAfterRaw) {
+      const parsed = Number.parseFloat(retryAfterRaw);
+      if (!Number.isNaN(parsed) && parsed >= 0) {
+        return Math.ceil(parsed);
+      }
+    }
   }
-  const retryAfterRaw = headers.get('retry-after');
-  if (retryAfterRaw) {
-    const parsed = Number.parseFloat(retryAfterRaw);
-    if (!Number.isNaN(parsed) && parsed >= 0) {
-      return Math.ceil(parsed);
+  const match = detailText.match(/try again in (\d+(?:\.\d+)?)\s*s/i);
+  if (match?.[1]) {
+    const parsedFromText = Number.parseFloat(match[1]);
+    if (!Number.isNaN(parsedFromText) && parsedFromText >= 0) {
+      return Math.ceil(parsedFromText);
     }
   }
   return null;
@@ -130,7 +136,7 @@ export function classifyHttpStatusToAiError(
   }
 
   if (status === 429) {
-    const retryAfterSeconds = parseRetryAfterSeconds(headers);
+    const retryAfterSeconds = parseRetryAfterSeconds(headers, detail);
     const quotaScope = detectQuotaScope(shortDetail, retryAfterSeconds);
     const retryTag = retryAfterSeconds !== null ? `, retryAfter=${retryAfterSeconds}s` : '';
     const detailSuffix = shortDetail ? `: ${shortDetail}` : '';

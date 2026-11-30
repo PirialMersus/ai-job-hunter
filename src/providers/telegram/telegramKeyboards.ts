@@ -15,9 +15,7 @@ export function buildMainReplyKeyboard(): ReplyKeyboardMarkup {
   return {
     keyboard: [
       [{ text: REPLY_BUTTON_LABELS.RECENT }, { text: REPLY_BUTTON_LABELS.SAVED }],
-      [{ text: REPLY_BUTTON_LABELS.STATS }, { text: REPLY_BUTTON_LABELS.STATUS }],
-      [{ text: REPLY_BUTTON_LABELS.LAST_RUN }, { text: REPLY_BUTTON_LABELS.RUN_NOW }],
-      [{ text: REPLY_BUTTON_LABELS.HELP }]
+      [{ text: REPLY_BUTTON_LABELS.RUN_NOW }, { text: REPLY_BUTTON_LABELS.STATS }]
     ],
     resize_keyboard: true,
     is_persistent: true

@@ -923,11 +923,23 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
          WHERE j.status IN ('analyzed', 'saved')
            AND j.ai_analysis_json IS NOT NULL
            AND j.category_priority IN (${placeholders})
+           AND j.ukraine_eligible != 'not_eligible'
+           AND COALESCE(j.hireability_score, 0) >= 50
+           AND COALESCE(j.skills_match_score, 0) >= 45
+           AND json_extract(j.ai_analysis_json, '$.overallRecommendation') != 'reject'
+           AND j.ai_analysis_json NOT LIKE '%"severity":"critical_mismatch"%'
            AND nl_digest.id IS NULL
            AND nl_instant.id IS NULL
          ORDER BY
            CASE j.category_priority WHEN 'A' THEN 1 WHEN 'B' THEN 2 ELSE 3 END ASC,
-           (COALESCE(j.hireability_score, 0) + COALESCE(j.skills_match_score, 0)) DESC,
+           CASE json_extract(j.ai_analysis_json, '$.overallRecommendation')
+             WHEN 'strong_match' THEN 1
+             WHEN 'worth_applying' THEN 2
+             WHEN 'maybe' THEN 3
+             ELSE 4
+           END ASC,
+           COALESCE(j.hireability_score, 0) DESC,
+           COALESCE(j.skills_match_score, 0) DESC,
            COALESCE(j.job_quality_score, 0) DESC
          LIMIT ?`
       )

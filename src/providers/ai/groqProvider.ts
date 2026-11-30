@@ -31,7 +31,7 @@ export class GroqProvider implements AiAnalysisProvider {
 
   constructor(config: GroqProviderConfig) {
     this.apiKey = (config.apiKey ?? '').trim();
-    this.modelName = (config.modelName ?? 'openai/gpt-oss-20b').trim();
+    this.modelName = (config.modelName ?? 'llama-3.3-70b-versatile').trim();
     this.enabled = config.enabled ?? true;
     this.timeoutMs = config.timeoutMs ?? 25000;
     this.fetchFn = config.fetchFn ?? fetch;

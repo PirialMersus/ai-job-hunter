@@ -225,7 +225,7 @@ export async function runCollectorPipeline(options: {
         }),
         new GroqProvider({
           apiKey: env.GROQ_API_KEY,
-          modelName: env.GROQ_MODEL || 'openai/gpt-oss-20b',
+          modelName: env.GROQ_MODEL || 'llama-3.3-70b-versatile',
           timeoutMs: 30000
         }),
         new OpenRouterProvider({

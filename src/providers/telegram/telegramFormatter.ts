@@ -182,11 +182,12 @@ export function formatVacancyCardHtml(view: AnalyzedJobView, headerTag?: string)
 
 export function formatDailyDigestHtml(items: AnalyzedJobView[], kyivDateLabel: string): string {
   if (items.length === 0) {
-    return `<b>Ежедневный дайджест вакансий (${escapeTelegramHtml(kyivDateLabel)})</b>\n\nНовых проанализированных вакансий с момента последнего дайджеста нет.`;
+    return `<b>Ежедневный дайджест вакансий (${escapeTelegramHtml(kyivDateLabel)})</b>\n\nПодходящих вакансий, удовлетворяющих критериям отбора, сегодня не найдено.`;
   }
 
+  const topLabel = items.length === 1 ? '1 вакансия' : `Топ ${items.length}`;
   const lines = [
-    `<b>Ежедневный дайджест вакансий (${escapeTelegramHtml(kyivDateLabel)})</b> — Топ ${items.length}`,
+    `<b>Ежедневный дайджест вакансий (${escapeTelegramHtml(kyivDateLabel)})</b> — ${topLabel}`,
     ''
   ];
 
