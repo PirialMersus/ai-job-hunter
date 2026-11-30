@@ -58,6 +58,15 @@ describe('AI scoring rules, candidate profile, and Gemini/Groq prompt consistenc
 
     assert.match(userPrompt, /Higher salaries above preferredTargetMonthlySalaryUsd are welcome/);
     assert.equal(userPrompt.includes('"preferredMaxMonthlySalaryUsd"'), false);
+
+    const longDescInput = createInput({
+      rawDescription: `  React TypeScript Next.js   \r\n\r\n\r\n   ${'Details '.repeat(600)}  `
+    });
+    const longPrompt = buildJobAnalysisUserPrompt(longDescInput);
+    const parsedPayload = JSON.parse(longPrompt) as { vacancy: { description: string } };
+    assert.ok(parsedPayload.vacancy.description.length <= 3505);
+    assert.ok(!parsedPayload.vacancy.description.includes('\r\n'));
+    assert.ok(!parsedPayload.vacancy.description.includes('   '));
   });
 
   it('sends identical system and user prompts to Gemini and Groq', async () => {

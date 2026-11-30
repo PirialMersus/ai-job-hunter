@@ -183,7 +183,7 @@ describe('aiAnalysisValidator and AI providers', () => {
 
     const parsed = await groqProse.analyzeVacancy(input);
     assert.equal(capturedRequestBody['response_format'], undefined);
-    assert.equal(capturedRequestBody['max_completion_tokens'], 6000);
+    assert.equal(capturedRequestBody['max_completion_tokens'], 2200);
     assert.equal(parsed.aiProviderUsed, 'groq:openai/gpt-oss-20b');
     assert.equal(parsed.skillsMatchScore, 90);
 

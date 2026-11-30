@@ -749,4 +749,58 @@ describe('AiRouter and persistent analysisProcessor', () => {
     assert.equal(allQueueRows.length, 2);
     assert.ok(allQueueRows.every((item) => item.status === 'pending'));
   });
+
+  it('marks rate-limited provider as exhausted when retry wait fails, preventing repeated calls on next items', async () => {
+    let persistentFailingCalls = 0;
+    const persistentFailingGroq: AiAnalysisProvider = {
+      providerName: 'groq',
+      isEnabled: () => true,
+      isConfigured: () => true,
+      async analyzeVacancy(): Promise<StructuredJobAnalysis> {
+        persistentFailingCalls += 1;
+        throw new AiProviderError({
+          providerName: 'groq',
+          kind: 'rate_limit',
+          quotaScope: 'rpm_or_tpm',
+          message: 'Rate limit TPM 429',
+          retryableOnSameProvider: true,
+          fallbackToNextProvider: true,
+          retryAfterSeconds: 2
+        });
+      }
+    };
+
+    const router = new AiRouter([persistentFailingGroq], {
+      maxRetriesPerProvider: 0,
+      sleepFn: async () => undefined
+    });
+
+    const sampleInput: AiAnalysisInput = {
+      job: {
+        sourceId: 's1',
+        sourceName: 'S1',
+        externalId: '1',
+        originalUrl: 'https://example.com/1',
+        title: 'Frontend Developer',
+        company: 'Co',
+        rawDescription: 'React TypeScript',
+        location: 'Remote',
+        workFormatHint: 'remote',
+        employmentTypeHint: 'full_time',
+        salaryTextHint: null,
+        publishedAt: null
+      },
+      canonicalUrl: 'https://example.com/1',
+      priority: 'A',
+      matchedCategoryLabel: 'Frontend',
+      candidateProfile: (await import('../src/domain/candidateProfile.js')).CORE_CANDIDATE_PROFILE,
+      recentFeedbackSummary: null
+    };
+
+    await assert.rejects(() => router.analyzeVacancy(sampleInput));
+    assert.equal(persistentFailingCalls, 2);
+
+    await assert.rejects(() => router.analyzeVacancy(sampleInput));
+    assert.equal(persistentFailingCalls, 2);
+  });
 });

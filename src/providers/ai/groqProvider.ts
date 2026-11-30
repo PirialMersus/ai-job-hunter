@@ -70,7 +70,7 @@ export class GroqProvider implements AiAnalysisProvider {
         body: JSON.stringify({
           model: this.modelName,
           temperature: 0.1,
-          max_completion_tokens: 6000,
+          max_completion_tokens: 2200,
           messages: [
             { role: 'system', content: buildJobAnalysisSystemPrompt() },
             { role: 'user', content: buildJobAnalysisUserPrompt(input) }

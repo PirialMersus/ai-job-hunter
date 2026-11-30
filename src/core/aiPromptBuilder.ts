@@ -1,6 +1,6 @@
 import type { AiAnalysisInput } from '../domain/interfaces.js';
 
-const MAX_DESCRIPTION_CHARS_FOR_AI = 4500;
+const MAX_DESCRIPTION_CHARS_FOR_AI = 3500;
 
 export function buildJobAnalysisSystemPrompt(): string {
   return [
@@ -85,10 +85,16 @@ export function buildJobAnalysisSystemPrompt(): string {
 }
 
 export function buildJobAnalysisUserPrompt(input: AiAnalysisInput): string {
+  const normalizedDescription = input.job.rawDescription
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n\s*\n\s*\n+/g, '\n\n')
+    .trim();
+
   const truncatedDescription =
-    input.job.rawDescription.length > MAX_DESCRIPTION_CHARS_FOR_AI
-      ? `${input.job.rawDescription.slice(0, MAX_DESCRIPTION_CHARS_FOR_AI)}...`
-      : input.job.rawDescription;
+    normalizedDescription.length > MAX_DESCRIPTION_CHARS_FOR_AI
+      ? `${normalizedDescription.slice(0, MAX_DESCRIPTION_CHARS_FOR_AI)}...`
+      : normalizedDescription;
 
   const profilePayload = {
     location: `${input.candidateProfile.locationCity}, ${input.candidateProfile.locationCountry}`,

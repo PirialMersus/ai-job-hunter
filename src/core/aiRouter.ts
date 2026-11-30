@@ -41,7 +41,7 @@ export class AiRouter {
     this.providers = providers;
     this.maxRetriesPerProvider = Math.max(0, options.maxRetriesPerProvider ?? 1);
     this.baseBackoffMs = Math.max(0, options.baseBackoffMs ?? 500);
-    this.maxRateLimitWaitMs = Math.max(0, options.maxRateLimitWaitMs ?? 65000);
+    this.maxRateLimitWaitMs = Math.max(0, options.maxRateLimitWaitMs ?? 25000);
     this.sleepFn = options.sleepFn ?? defaultSleep;
   }
 
@@ -144,12 +144,15 @@ export class AiRouter {
         try {
           return await candidate.provider.analyzeVacancy(input);
         } catch (retryError) {
+          this.exhaustedForRun.add(candidate.provider.providerName);
           const message = retryError instanceof Error ? retryError.message : String(retryError);
           providerErrors.push({
             providerName: candidate.provider.providerName,
             message: `after_wait: ${message}`
           });
         }
+      } else {
+        this.exhaustedForRun.add(candidate.provider.providerName);
       }
     }
 
