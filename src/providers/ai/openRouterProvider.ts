@@ -6,9 +6,11 @@ import type { FetchFunction } from '../sources/httpFetchHelper.js';
 import { AiProviderError, classifyHttpStatusToAiError } from './aiErrors.js';
 
 interface OpenRouterResponse {
+  model?: string;
   choices?: Array<{
     message?: {
       content?: string | null;
+      reasoning?: string | null;
     };
   }>;
 }
@@ -25,6 +27,7 @@ export class OpenRouterProvider implements AiAnalysisProvider {
   readonly providerName = 'openrouter';
   private readonly apiKey: string;
   private readonly modelName: string;
+  private lastResolvedModel: string;
   private readonly enabled: boolean;
   private readonly timeoutMs: number;
   private readonly fetchFn: FetchFunction;
@@ -36,6 +39,7 @@ export class OpenRouterProvider implements AiAnalysisProvider {
       throw new Error(`OpenRouterProvider allows only free models (:free or openrouter/free), got: ${requestedModel}`);
     }
     this.modelName = requestedModel;
+    this.lastResolvedModel = requestedModel;
     this.enabled = config.enabled ?? true;
     this.timeoutMs = config.timeoutMs ?? 25000;
     this.fetchFn = config.fetchFn ?? fetch;
@@ -47,6 +51,10 @@ export class OpenRouterProvider implements AiAnalysisProvider {
 
   isConfigured(): boolean {
     return this.apiKey.length > 0;
+  }
+
+  getModelName(): string {
+    return this.lastResolvedModel;
   }
 
   async analyzeVacancy(input: AiAnalysisInput): Promise<StructuredJobAnalysis> {
@@ -94,7 +102,17 @@ export class OpenRouterProvider implements AiAnalysisProvider {
       }
 
       const payload = (await response.json()) as OpenRouterResponse;
-      const rawText = payload.choices?.[0]?.message?.content;
+      if (payload.model && payload.model.trim().length > 0) {
+        this.lastResolvedModel = payload.model.trim();
+      }
+      const contentText = payload.choices?.[0]?.message?.content;
+      const reasoningText = payload.choices?.[0]?.message?.reasoning;
+      const rawText =
+        contentText && contentText.trim().length > 0
+          ? contentText
+          : reasoningText && reasoningText.trim().includes('{')
+            ? reasoningText
+            : null;
       if (!rawText || rawText.trim().length === 0) {
         throw new AiProviderError({
           providerName: this.providerName,

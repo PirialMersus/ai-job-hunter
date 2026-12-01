@@ -2,19 +2,38 @@ import type { AiAnalysisInput, AiAnalysisProvider } from '../domain/interfaces.j
 import type { StructuredJobAnalysis } from '../domain/types.js';
 import { AiProviderError } from '../providers/ai/aiErrors.js';
 
+export interface AiProviderEventRecord {
+  providerName: string;
+  modelName: string | null;
+  eventType: 'success' | 'error' | 'fallback' | 'deferred';
+  errorKind: string | null;
+  httpStatus: number | null;
+  message: string | null;
+}
+
+export interface AiAnalysisWithMeta {
+  analysis: StructuredJobAnalysis;
+  providerName: string;
+  modelName: string | null;
+  events: AiProviderEventRecord[];
+}
+
 export class AllAiProvidersUnavailableError extends Error {
   readonly providerErrors: Array<{ providerName: string; message: string }>;
   readonly isQuotaOrAuthExhaustion: boolean;
+  readonly events: AiProviderEventRecord[];
 
   constructor(
     providerErrors: Array<{ providerName: string; message: string }>,
-    isQuotaOrAuthExhaustion = true
+    isQuotaOrAuthExhaustion = true,
+    events: AiProviderEventRecord[] = []
   ) {
     const summary = providerErrors.map((item) => `${item.providerName}: ${item.message}`).join('; ');
     super(`All AI providers unavailable or exhausted: ${summary}`);
     this.name = 'AllAiProvidersUnavailableError';
     this.providerErrors = providerErrors;
     this.isQuotaOrAuthExhaustion = isQuotaOrAuthExhaustion;
+    this.events = events;
   }
 }
 
@@ -56,8 +75,14 @@ export class AiRouter {
   }
 
   async analyzeVacancy(input: AiAnalysisInput): Promise<StructuredJobAnalysis> {
+    const result = await this.analyzeVacancyWithMeta(input);
+    return result.analysis;
+  }
+
+  async analyzeVacancyWithMeta(input: AiAnalysisInput): Promise<AiAnalysisWithMeta> {
     const visitedProviders = new Set<string>();
     const providerErrors: Array<{ providerName: string; message: string }> = [];
+    const events: AiProviderEventRecord[] = [];
     const nonQuotaErrorOccurred = { value: false };
     const rateLimitedRetryableProviders: Array<{
       provider: AiAnalysisProvider;
@@ -78,10 +103,36 @@ export class AiRouter {
         continue;
       }
 
+      if (providerErrors.length > 0) {
+        events.push({
+          providerName: provider.providerName,
+          modelName: provider.getModelName?.() ?? null,
+          eventType: 'fallback',
+          errorKind: null,
+          httpStatus: null,
+          message: `Switched to ${provider.providerName} after previous provider error`
+        });
+      }
+
       const maxAttempts = 1 + this.maxRetriesPerProvider;
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
         try {
-          return await provider.analyzeVacancy(input);
+          const analysis = await provider.analyzeVacancy(input);
+          const modelName = provider.getModelName?.() ?? null;
+          events.push({
+            providerName: provider.providerName,
+            modelName,
+            eventType: 'success',
+            errorKind: null,
+            httpStatus: null,
+            message: null
+          });
+          return {
+            analysis,
+            providerName: provider.providerName,
+            modelName,
+            events
+          };
         } catch (error) {
           const aiError =
             error instanceof AiProviderError
@@ -129,6 +180,17 @@ export class AiRouter {
             message: aiError.message
           });
 
+          events.push({
+            providerName: provider.providerName,
+            modelName: provider.getModelName?.() ?? null,
+            eventType: 'error',
+            errorKind: aiError.kind,
+            httpStatus: (aiError as { httpStatus?: number; statusCode?: number }).httpStatus ??
+              (aiError as { statusCode?: number }).statusCode ??
+              null,
+            message: aiError.message
+          });
+
           if (!aiError.fallbackToNextProvider) {
             throw aiError;
           }
@@ -142,12 +204,35 @@ export class AiRouter {
       if (waitMs > 0 && waitMs <= this.maxRateLimitWaitMs) {
         await this.sleepFn(waitMs);
         try {
-          return await candidate.provider.analyzeVacancy(input);
+          const analysis = await candidate.provider.analyzeVacancy(input);
+          const modelName = candidate.provider.getModelName?.() ?? null;
+          events.push({
+            providerName: candidate.provider.providerName,
+            modelName,
+            eventType: 'success',
+            errorKind: null,
+            httpStatus: null,
+            message: 'Succeeded after rate-limit wait'
+          });
+          return {
+            analysis,
+            providerName: candidate.provider.providerName,
+            modelName,
+            events
+          };
         } catch (retryError) {
           this.exhaustedForRun.add(candidate.provider.providerName);
           const message = retryError instanceof Error ? retryError.message : String(retryError);
           providerErrors.push({
             providerName: candidate.provider.providerName,
+            message: `after_wait: ${message}`
+          });
+          events.push({
+            providerName: candidate.provider.providerName,
+            modelName: candidate.provider.getModelName?.() ?? null,
+            eventType: 'error',
+            errorKind: 'rate_limit',
+            httpStatus: 429,
             message: `after_wait: ${message}`
           });
         }
@@ -159,6 +244,6 @@ export class AiRouter {
     const hasQuotaOrAuthExhaustion =
       this.exhaustedForRun.size > 0 || !nonQuotaErrorOccurred.value;
 
-    throw new AllAiProvidersUnavailableError(providerErrors, hasQuotaOrAuthExhaustion);
+    throw new AllAiProvidersUnavailableError(providerErrors, hasQuotaOrAuthExhaustion, events);
   }
 }

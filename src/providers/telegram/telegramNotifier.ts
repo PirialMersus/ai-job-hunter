@@ -113,6 +113,15 @@ export async function sendDailyDigestIfDue(
   }
 
   const digestJobs = await repository.getPendingDailyDigestJobs(settings);
+  if (digestJobs.length === 0) {
+    return {
+      skippedReason: 'No pending jobs for daily digest',
+      kyivDate: dateKey,
+      jobsIncluded: 0,
+      sent: false
+    };
+  }
+
   const html = formatDailyDigestHtml(digestJobs, dateKey);
   const sentMessages = await telegramClient.sendMessage(chatId, html);
   const messageId =

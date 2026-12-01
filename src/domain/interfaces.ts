@@ -32,6 +32,7 @@ export interface AiAnalysisProvider {
   readonly providerName: string;
   isEnabled(): boolean;
   isConfigured(): boolean;
+  getModelName?(): string;
   analyzeVacancy(input: AiAnalysisInput): Promise<StructuredJobAnalysis>;
 }
 

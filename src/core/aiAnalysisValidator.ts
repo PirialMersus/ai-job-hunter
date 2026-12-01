@@ -294,7 +294,13 @@ export function parseAndValidateAiAnalysis(
     ),
     whyMatches: assertStringArray(record.whyMatches, 'whyMatches'),
     whyHireable: assertStringArray(record.whyHireable, 'whyHireable'),
-    shortcomingsAndGaps: assertStringArray(record.shortcomingsAndGaps, 'shortcomingsAndGaps'),
+    shortcomingsAndGaps: Array.isArray(record.shortcomingsAndGaps)
+      ? assertStringArray(record.shortcomingsAndGaps, 'shortcomingsAndGaps')
+      : typeof record.shortcomingsAndGaps === 'string' && record.shortcomingsAndGaps.trim().length > 0
+        ? [record.shortcomingsAndGaps.trim()]
+        : record.shortcomingsAndGaps === null || record.shortcomingsAndGaps === undefined
+          ? []
+          : assertStringArray(record.shortcomingsAndGaps, 'shortcomingsAndGaps'),
     redFlags: assertStringArray(record.redFlags, 'redFlags'),
     unknownsAndCaveats: assertStringArray(record.unknownsAndCaveats, 'unknownsAndCaveats'),
     overallRecommendation: assertEnum(

@@ -47,6 +47,10 @@ export class GeminiProvider implements AiAnalysisProvider {
     return this.apiKey.length > 0;
   }
 
+  getModelName(): string {
+    return this.modelName;
+  }
+
   async analyzeVacancy(input: AiAnalysisInput): Promise<StructuredJobAnalysis> {
     if (!this.isConfigured()) {
       throw new AiProviderError({

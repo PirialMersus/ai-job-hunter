@@ -15,6 +15,10 @@ interface CategoryMatcherRule {
   bodyKeywords: readonly string[];
 }
 
+const NON_DEV_ROLE_PATTERN = /\b(language expert|language specialist|linguistic|translator|interpreter|ai trainer|data annotator|data annotation|content manager|social & content|social media manager|community manager|copywriter|seo specialist|recruiter|talent acquisition|sales representative|account executive)\b/i;
+
+const DEV_TITLE_SIGNAL_PATTERN = /\b(frontend|front-end|front end|react|next\.js|nextjs|typescript|javascript|web developer|web development|ui engineer|ui developer|software engineer|full-stack|fullstack)\b/i;
+
 const HARD_REJECTION_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: string }> = [
   {
     pattern: /\b(cold calling|telemarketing|outbound sales|call center agent|call-center agent)\b/i,
@@ -266,6 +270,27 @@ export function evaluateVacancyPreFilter(
     };
   }
 
+  const matchedTechCount = CANDIDATE_TECH_BONUS_KEYWORDS.filter((tech) =>
+    combinedText.includes(tech)
+  ).length;
+
+  if (
+    NON_DEV_ROLE_PATTERN.test(normalizedTitle) &&
+    !DEV_TITLE_SIGNAL_PATTERN.test(normalizedTitle) &&
+    matchedTechCount < 2
+  ) {
+    return {
+      accepted: false,
+      priority: 'C',
+      priorityRank: 3,
+      matchedCategoryLabel: 'Rejected',
+      prefilterScore: 0,
+      matchReasons: [],
+      locationRestrictionNote: null,
+      rejectionReason: 'Non-technical role without sufficient frontend/dev skills'
+    };
+  }
+
   const baseScoreByPriority: Record<JobPriority, number> = {
     A: 60,
     B: 45,
@@ -273,10 +298,6 @@ export function evaluateVacancyPreFilter(
   };
 
   let prefilterScore = baseScoreByPriority[matchedRule.priority];
-
-  const matchedTechCount = CANDIDATE_TECH_BONUS_KEYWORDS.filter((tech) =>
-    combinedText.includes(tech)
-  ).length;
   prefilterScore += Math.min(20, matchedTechCount * 4);
 
   const locationAdjustment = evaluateLocationAdjustment(job);

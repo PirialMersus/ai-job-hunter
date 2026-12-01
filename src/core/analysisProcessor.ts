@@ -62,7 +62,7 @@ export async function processAnalysisQueueBatch(
     }
 
     try {
-      const analysis = await aiRouter.analyzeVacancy({
+      const { analysis, providerName, modelName, events } = await aiRouter.analyzeVacancyWithMeta({
         job: {
           sourceId: job.sourceId,
           sourceName: job.sourceId,
@@ -84,16 +84,31 @@ export async function processAnalysisQueueBatch(
         recentFeedbackSummary
       });
 
-      await repository.saveAnalysisResult(job.id, analysis);
+      await repository.saveAnalysisResult(job.id, analysis, { providerName, modelName });
+      await repository.recordAiProviderEvents(job.id, events);
       await repository.markCompleted(item.id);
       summary.analyzedCount += 1;
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       summary.errors.push({ jobId: job.id, message: errorMessage });
 
+      if (error instanceof AllAiProvidersUnavailableError) {
+        await repository.recordAiProviderEvents(job.id, error.events);
+      }
+
       if (error instanceof AllAiProvidersUnavailableError && error.isQuotaOrAuthExhaustion) {
         summary.stoppedDueToQuotaExhaustion = true;
         await repository.scheduleRetry(item.id, errorMessage, quotaDelaySeconds);
+        await repository.recordAiProviderEvents(job.id, [
+          {
+            providerName: 'router',
+            modelName: null,
+            eventType: 'deferred',
+            errorKind: 'quota_exhaustion',
+            httpStatus: 429,
+            message: 'Deferred due to AI quota exhaustion'
+          }
+        ]);
         summary.rescheduledCount += 1;
 
         for (let remainingIndex = index + 1; remainingIndex < claimedItems.length; remainingIndex += 1) {

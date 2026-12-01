@@ -507,7 +507,11 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
       .run();
   }
 
-  async saveAnalysisResult(jobId: string, analysis: StructuredJobAnalysis): Promise<void> {
+  async saveAnalysisResult(
+    jobId: string,
+    analysis: StructuredJobAnalysis,
+    telemetry?: { providerName: string; modelName: string | null }
+  ): Promise<void> {
     await this.database
       .prepare(
         `UPDATE jobs
@@ -525,6 +529,8 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
              job_quality_score = ?,
              work_life_balance_score = ?,
              ai_analysis_json = ?,
+             ai_provider = ?,
+             ai_model = ?,
              status = 'analyzed',
              analyzed_at = datetime('now')
          WHERE id = ?`
@@ -544,9 +550,47 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
         analysis.jobQualityScore,
         analysis.workLifeBalanceScore,
         JSON.stringify(analysis),
+        telemetry?.providerName ?? null,
+        telemetry?.modelName ?? null,
         jobId
       )
       .run();
+  }
+
+  async recordAiProviderEvents(
+    jobId: string | null,
+    events: ReadonlyArray<{
+      providerName: string;
+      modelName: string | null;
+      eventType: 'success' | 'error' | 'fallback' | 'deferred';
+      errorKind: string | null;
+      httpStatus: number | null;
+      message: string | null;
+    }>
+  ): Promise<void> {
+    if (events.length === 0) {
+      return;
+    }
+
+    for (const event of events) {
+      await this.database
+        .prepare(
+          `INSERT INTO ai_provider_events (
+             id, job_id, provider_name, model_name, event_type, error_kind, http_status, message
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          crypto.randomUUID(),
+          jobId,
+          event.providerName,
+          event.modelName,
+          event.eventType,
+          event.errorKind,
+          event.httpStatus,
+          event.message ? event.message.slice(0, 500) : null
+        )
+        .run();
+    }
   }
 
   async markJobDismissedOrSaved(
