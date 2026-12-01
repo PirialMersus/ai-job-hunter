@@ -193,6 +193,7 @@ export class WorkerInternalApiClient {
     mode: 'retry' | 'fail' | 'release';
     errorMessage: string;
     delaySeconds?: number;
+    preserveAttempts?: boolean;
   }): Promise<void> {
     await this.requestJson('POST', '/internal/queue/retry', params);
   }

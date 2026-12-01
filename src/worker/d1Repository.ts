@@ -461,13 +461,16 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
   async scheduleRetry(
     queueItemId: string,
     errorMessage: string,
-    retryDelaySeconds: number
+    retryDelaySeconds: number,
+    preserveAttempts = false
   ): Promise<void> {
     const safeDelaySeconds = Math.max(0, Math.floor(retryDelaySeconds));
+    const attemptsUpdate = preserveAttempts ? 'attempts = MAX(0, attempts - 1),' : '';
     await this.database
       .prepare(
         `UPDATE analysis_queue
          SET status = 'pending',
+             ${attemptsUpdate}
              last_error = ?,
              next_retry_at = datetime('now', '+' || ? || ' seconds'),
              updated_at = datetime('now')

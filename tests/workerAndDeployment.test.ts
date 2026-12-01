@@ -7,6 +7,8 @@ import { AiRouter } from '../src/core/aiRouter.js';
 import type { AiAnalysisInput, AiAnalysisProvider, JobSourceAdapter } from '../src/domain/interfaces.js';
 import type { StructuredJobAnalysis } from '../src/domain/types.js';
 import { WorkerInternalApiClient } from '../src/jobs/internalApiClient.js';
+import { AiProviderError } from '../src/providers/ai/aiErrors.js';
+import { D1JobRepository } from '../src/worker/d1Repository.js';
 import { runCollectorPipeline } from '../src/jobs/runCollector.js';
 import { splitTelegramMessage } from '../src/providers/telegram/telegramClient.js';
 import { createWorkerApp, type WorkerEnv } from '../src/worker/index.js';
@@ -322,5 +324,192 @@ describe('Cloudflare Worker routes, Telegram webhook, Internal API, and Cron', (
     ]) {
       assert.ok(envExample.includes(key));
     }
+
+    const queueWorkflowYaml = readFileSync(
+      resolve(process.cwd(), '.github/workflows/queue-processor.yml'),
+      'utf8'
+    );
+    assert.match(queueWorkflowYaml, /cron:\s*'\*\/30 \* \* \* \*'/);
+    assert.match(queueWorkflowYaml, /SKIP_COLLECTION:\s*'true'/);
+    assert.match(queueWorkflowYaml, /group:\s*ai-job-hunter-collector/);
+    assert.match(queueWorkflowYaml, /default:\s*'10'/);
+  });
+
+  it('processes existing queue with SKIP_COLLECTION=true, handles empty queue, prevents parallel runs, and preserves attempts on AI quota exhaustion', async () => {
+    const db = new InMemoryD1Database();
+    const repository = new D1JobRepository(db);
+    const app = createWorkerApp({
+      fetchFn: (async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) as typeof fetch
+    });
+
+    const env = {
+      DB: db,
+      TELEGRAM_BOT_TOKEN: 'tg-token',
+      TELEGRAM_ALLOWED_USER_ID: '123456',
+      TELEGRAM_WEBHOOK_SECRET: 'wh-secret',
+      INTERNAL_API_SECRET: 'internal-secret',
+      GITHUB_TOKEN: 'gh-token',
+      GITHUB_REPO: 'owner/repo'
+    };
+
+    const apiClient = new WorkerInternalApiClient({
+      baseUrl: 'https://worker.test',
+      internalApiSecret: 'internal-secret',
+      fetchFn: (async (url, init) => {
+        return await app.fetch(new Request(String(url), init), env);
+      }) as typeof fetch
+    });
+
+    let sourceFetchCalled = 0;
+    const mockSource = {
+      sourceId: 'dou-rss',
+      sourceName: 'DOU',
+      sourceType: 'rss' as const,
+      async fetchLatestJobs() {
+        sourceFetchCalled += 1;
+        return [];
+      }
+    };
+
+    const emptyQueueRun = await runCollectorPipeline({
+      env: {
+        SKIP_COLLECTION: 'true',
+        AI_BATCH_SIZE: '10',
+        AI_INTER_ITEM_DELAY_MS: '0'
+      },
+      apiClient,
+      sources: [mockSource],
+      aiRouter: new AiRouter([
+        {
+          providerName: 'mock-ok',
+          isEnabled: () => true,
+          isConfigured: () => true,
+          async analyzeVacancy(input) {
+            return parseAndValidateAiAnalysis(createValidAiJsonString(), input, 'mock-ok');
+          }
+        }
+      ])
+    });
+    assert.equal(emptyQueueRun.lockAcquired, true);
+    assert.equal(emptyQueueRun.jobsDiscovered, 0);
+    assert.equal(emptyQueueRun.jobsAnalyzed, 0);
+    assert.equal(sourceFetchCalled, 0);
+
+    await repository.ensureSourceRegistered({
+      id: 'dou-rss',
+      name: 'DOU',
+      sourceType: 'rss',
+      endpointOrToken: 'dou-rss'
+    });
+    const upsertRes = await repository.upsertJobFromDiscovery({
+      dedupeHash: 'qp-hash-1',
+      canonicalUrl: 'https://jobs.dou.ua/vacancies/qp-1',
+      contentHash: 'qp-ch-1',
+      job: {
+        sourceId: 'dou-rss',
+        sourceName: 'DOU',
+        externalId: 'qp-1',
+        originalUrl: 'https://jobs.dou.ua/vacancies/qp-1',
+        title: 'React TypeScript Developer',
+        company: 'QueueCo',
+        rawDescription: 'React TypeScript Next.js',
+        location: 'Remote (Ukraine)',
+        workFormatHint: 'remote',
+        employmentTypeHint: 'full_time',
+        salaryTextHint: '$2000',
+        publishedAt: '2026-12-01T08:00:00Z'
+      },
+      priority: 'A',
+      matchedCategoryLabel: 'Frontend',
+      prefilterScore: 90,
+      contacts: { careerPageUrl: null, recruiterNames: [], contactEmails: [], publicContactLinks: [] }
+    });
+
+    const quotaExhaustedRun = await runCollectorPipeline({
+      env: {
+        SKIP_COLLECTION: 'true',
+        AI_BATCH_SIZE: '10',
+        AI_INTER_ITEM_DELAY_MS: '0'
+      },
+      apiClient,
+      sources: [mockSource],
+      aiRouter: new AiRouter([
+        {
+          providerName: 'gemini',
+          isEnabled: () => true,
+          isConfigured: () => true,
+          async analyzeVacancy() {
+            throw new AiProviderError({
+              providerName: 'gemini',
+              kind: 'quota_exhausted',
+              quotaScope: 'daily_quota',
+              message: 'Daily quota exhausted',
+              retryableOnSameProvider: false,
+              fallbackToNextProvider: true
+            });
+          }
+        }
+      ])
+    });
+
+    assert.equal(quotaExhaustedRun.stoppedDueToQuotaExhaustion, true);
+    assert.equal(quotaExhaustedRun.jobsAnalyzed, 0);
+    assert.equal(sourceFetchCalled, 0);
+
+    const queueRowAfterQuota = db.rawDatabase
+      .prepare('SELECT status, attempts, next_retry_at FROM analysis_queue WHERE job_id = ?')
+      .get(upsertRes.jobId) as { status: string; attempts: number; next_retry_at: string };
+    assert.equal(queueRowAfterQuota.status, 'pending');
+    assert.equal(queueRowAfterQuota.attempts, 0);
+
+    db.rawDatabase
+      .prepare("UPDATE analysis_queue SET next_retry_at = datetime('now', '-1 minute') WHERE job_id = ?")
+      .run(upsertRes.jobId);
+
+    const activeLockRunId = await repository.acquireRunLock('collector_and_ai', 900);
+    assert.ok(activeLockRunId !== null);
+    const blockedParallelRun = await runCollectorPipeline({
+      env: {
+        SKIP_COLLECTION: 'true',
+        AI_BATCH_SIZE: '10',
+        AI_INTER_ITEM_DELAY_MS: '0'
+      },
+      apiClient,
+      sources: [mockSource]
+    });
+    assert.equal(blockedParallelRun.lockAcquired, false);
+
+    await repository.finishRunLock('collector_and_ai', activeLockRunId, {
+      status: 'completed',
+      jobsDiscovered: 0,
+      jobsQueued: 0,
+      jobsAnalyzed: 0,
+      notificationsSent: 0,
+      errorSummary: null
+    });
+
+    const successQueueRun = await runCollectorPipeline({
+      env: {
+        SKIP_COLLECTION: 'true',
+        AI_BATCH_SIZE: '10',
+        AI_INTER_ITEM_DELAY_MS: '0'
+      },
+      apiClient,
+      sources: [mockSource],
+      aiRouter: new AiRouter([
+        {
+          providerName: 'mock-ok',
+          isEnabled: () => true,
+          isConfigured: () => true,
+          async analyzeVacancy(input) {
+            return parseAndValidateAiAnalysis(createValidAiJsonString(), input, 'mock-ok');
+          }
+        }
+      ])
+    });
+
+    assert.equal(successQueueRun.lockAcquired, true);
+    assert.equal(successQueueRun.jobsAnalyzed, 1);
+    assert.equal(sourceFetchCalled, 0);
   });
 });

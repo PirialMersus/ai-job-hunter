@@ -417,6 +417,7 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
             mode: 'retry' | 'fail' | 'release';
             errorMessage: string;
             delaySeconds?: number;
+            preserveAttempts?: boolean;
           }>(request, MAX_INTERNAL_BODY_BYTES);
           if (!parsed.ok) {
             return parsed.response;
@@ -435,7 +436,8 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
             await repository.scheduleRetry(
               parsed.data.queueItemId,
               parsed.data.errorMessage,
-              parsed.data.delaySeconds ?? 300
+              parsed.data.delaySeconds ?? 300,
+              parsed.data.preserveAttempts ?? false
             );
           }
           return jsonResponse({ ok: true }, 200);

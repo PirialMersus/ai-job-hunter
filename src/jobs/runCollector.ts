@@ -309,7 +309,8 @@ export async function runCollectorPipeline(options: {
             queueItemId: item.id,
             mode: 'retry',
             errorMessage: message,
-            delaySeconds: 1800
+            delaySeconds: 1800,
+            preserveAttempts: true
           });
           for (let rem = index + 1; rem < claimed.items.length; rem += 1) {
             await apiClient.retryOrFailQueueItem({
