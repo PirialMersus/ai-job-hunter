@@ -66,6 +66,30 @@ function toPriorityRank(priority: JobPriority): PriorityRank {
   return 3;
 }
 
+function buildVacancyAttractivenessOrderBy(tableAlias?: string): string {
+  const prefix = tableAlias ? `${tableAlias}.` : '';
+  const recommendationRankExpr = [
+    `CASE json_extract(${prefix}ai_analysis_json, '$.overallRecommendation')`,
+    `  WHEN 'strong_match' THEN 1`,
+    `  WHEN 'worth_applying' THEN 2`,
+    `  WHEN 'maybe' THEN 3`,
+    `  WHEN 'low_priority' THEN 4`,
+    `  WHEN 'reject' THEN 5`,
+    `  ELSE 6`,
+    `END ASC`
+  ].join('\n');
+
+  return [
+    recommendationRankExpr,
+    `COALESCE(${prefix}hireability_score, json_extract(${prefix}ai_analysis_json, '$.hireabilityScore'), 0) DESC`,
+    `COALESCE(${prefix}skills_match_score, json_extract(${prefix}ai_analysis_json, '$.skillsMatchScore'), 0) DESC`,
+    `COALESCE(${prefix}job_quality_score, json_extract(${prefix}ai_analysis_json, '$.jobQualityScore'), 0) DESC`,
+    `COALESCE(${prefix}analyzed_at, ${prefix}discovered_at) DESC`,
+    `${prefix}discovered_at DESC`,
+    `${prefix}id ASC`
+  ].join(',\n         ');
+}
+
 export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
   private readonly database: D1DatabaseLike;
 
@@ -716,6 +740,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
   }
 
   async getRecentAnalyzedJobs(limit = 5, offset = 0): Promise<AnalyzedJobView[]> {
+    const orderByClause = buildVacancyAttractivenessOrderBy();
     const rows = await this.database
       .prepare(
         `SELECT id, title, company, source_id, original_url, canonical_url,
@@ -723,7 +748,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
                 contacts_json, ai_analysis_json, cover_letter_draft
          FROM jobs
          WHERE ai_analysis_json IS NOT NULL AND status != 'dismissed'
-         ORDER BY analyzed_at DESC, discovered_at DESC
+         ORDER BY ${orderByClause}
          LIMIT ? OFFSET ?`
       )
       .bind(limit, offset)
@@ -749,6 +774,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
   }
 
   async getSavedJobs(limit = 5, offset = 0): Promise<AnalyzedJobView[]> {
+    const orderByClause = buildVacancyAttractivenessOrderBy();
     const rows = await this.database
       .prepare(
         `SELECT id, title, company, source_id, original_url, canonical_url,
@@ -756,7 +782,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
                 contacts_json, ai_analysis_json, cover_letter_draft
          FROM jobs
          WHERE status = 'saved' AND ai_analysis_json IS NOT NULL
-         ORDER BY analyzed_at DESC, discovered_at DESC
+         ORDER BY ${orderByClause}
          LIMIT ? OFFSET ?`
       )
       .bind(limit, offset)
@@ -808,6 +834,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
     const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
     const targetPage = Math.min(Math.max(1, page), totalPages);
     const offset = (targetPage - 1) * pageSize;
+    const orderByClause = buildVacancyAttractivenessOrderBy();
 
     const rows = await this.database
       .prepare(
@@ -816,7 +843,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
                 contacts_json, ai_analysis_json, cover_letter_draft
          FROM jobs
          ${whereCondition}
-         ORDER BY analyzed_at DESC, discovered_at DESC
+         ORDER BY ${orderByClause}
          LIMIT ? OFFSET ?`
       )
       .bind(pageSize, offset)
@@ -909,6 +936,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
       allowedPriorities.push('C');
     }
     const placeholders = allowedPriorities.map(() => '?').join(', ');
+    const attractivenessOrderBy = buildVacancyAttractivenessOrderBy('j');
 
     const rows = await this.database
       .prepare(
@@ -932,15 +960,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
            AND nl_instant.id IS NULL
          ORDER BY
            CASE j.category_priority WHEN 'A' THEN 1 WHEN 'B' THEN 2 ELSE 3 END ASC,
-           CASE json_extract(j.ai_analysis_json, '$.overallRecommendation')
-             WHEN 'strong_match' THEN 1
-             WHEN 'worth_applying' THEN 2
-             WHEN 'maybe' THEN 3
-             ELSE 4
-           END ASC,
-           COALESCE(j.hireability_score, 0) DESC,
-           COALESCE(j.skills_match_score, 0) DESC,
-           COALESCE(j.job_quality_score, 0) DESC
+           ${attractivenessOrderBy}
          LIMIT ?`
       )
       .bind(...allowedPriorities, settings.maxDigestJobs)

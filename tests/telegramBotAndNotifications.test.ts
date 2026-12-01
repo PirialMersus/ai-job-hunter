@@ -5,7 +5,7 @@ import { generateCoverLetterDraft } from '../src/core/coverLetterGenerator.js';
 import { collectJobsFromSources } from '../src/core/jobCollector.js';
 import { CORE_CANDIDATE_PROFILE } from '../src/domain/candidateProfile.js';
 import type { JobSourceAdapter } from '../src/domain/interfaces.js';
-import type { RawDiscoveredJob } from '../src/domain/types.js';
+import type { OverallRecommendation, RawDiscoveredJob } from '../src/domain/types.js';
 import { DEFAULT_BOT_COMMANDS, TelegramBotHandler } from '../src/providers/telegram/telegramBotHandler.js';
 import {
   splitTelegramMessage,
@@ -92,7 +92,11 @@ async function seedAnalyzedJob(
     hireabilityScore: number;
     jobQualityScore: number;
     ukraineEligible: 'eligible' | 'not_eligible' | 'uncertain';
-  }
+    overallRecommendation?: OverallRecommendation;
+    analyzedAt?: string;
+    discoveredAt?: string;
+  },
+  db?: InMemoryD1Database
 ): Promise<string> {
   const rawJob: RawDiscoveredJob = {
     sourceId: 'dou-rss',
@@ -161,7 +165,7 @@ async function seedAnalyzedJob(
       shortcomingsAndGaps: [],
       redFlags: [],
       unknownsAndCaveats: ['Gross/Net not specified'],
-      overallRecommendation: 'strong_match',
+      overallRecommendation: overrides.overallRecommendation ?? 'strong_match',
       recommendationSummary: 'Strong match for frontend profile.'
     }),
     {
@@ -177,6 +181,18 @@ async function seedAnalyzedJob(
 
   await repository.saveAnalysisResult(jobId, analysis);
   await repository.markCompleted(batch[0]!.id);
+  if (db && (overrides.analyzedAt || overrides.discoveredAt)) {
+    if (overrides.analyzedAt) {
+      db.rawDatabase
+        .prepare('UPDATE jobs SET analyzed_at = ? WHERE id = ?')
+        .run(overrides.analyzedAt, jobId);
+    }
+    if (overrides.discoveredAt) {
+      db.rawDatabase
+        .prepare('UPDATE jobs SET discovered_at = ? WHERE id = ?')
+        .run(overrides.discoveredAt, jobId);
+    }
+  }
   return jobId;
 }
 
@@ -624,6 +640,371 @@ describe('Telegram bot handler, authorization, feedback, and cover letter drafts
 
     const filteredCall = calls.filter((c) => c.method === 'editMessageText').pop();
     assert.match(String(filteredCall?.body.text ?? ''), /Отличное совпадение/);
+  });
+
+  it('sorts /jobs by recommendation category, AI scores, and analysis date across all pagination pages', async () => {
+    const db = new InMemoryD1Database();
+    const repository = new D1JobRepository(db);
+
+    const seededJobs: Array<{
+      idSuffix: string;
+      title: string;
+      overallRecommendation: OverallRecommendation;
+      hireabilityScore: number;
+      skillsMatchScore: number;
+      jobQualityScore: number;
+      analyzedAt: string;
+    }> = [
+      {
+        idSuffix: 'sort-reject-newest',
+        title: 'Reject Newest Role',
+        overallRecommendation: 'reject',
+        hireabilityScore: 95,
+        skillsMatchScore: 95,
+        jobQualityScore: 95,
+        analyzedAt: '2026-12-01 12:00:00'
+      },
+      {
+        idSuffix: 'sort-low-newer',
+        title: 'Low Priority Newer',
+        overallRecommendation: 'low_priority',
+        hireabilityScore: 90,
+        skillsMatchScore: 90,
+        jobQualityScore: 90,
+        analyzedAt: '2026-12-01 11:00:00'
+      },
+      {
+        idSuffix: 'sort-maybe-lower',
+        title: 'Maybe Lower Skills',
+        overallRecommendation: 'maybe',
+        hireabilityScore: 70,
+        skillsMatchScore: 65,
+        jobQualityScore: 70,
+        analyzedAt: '2026-12-01 10:00:00'
+      },
+      {
+        idSuffix: 'sort-maybe-higher',
+        title: 'Maybe Higher Skills',
+        overallRecommendation: 'maybe',
+        hireabilityScore: 70,
+        skillsMatchScore: 80,
+        jobQualityScore: 70,
+        analyzedAt: '2026-11-30 10:00:00'
+      },
+      {
+        idSuffix: 'sort-worth-older',
+        title: 'Worth Applying Older Tie',
+        overallRecommendation: 'worth_applying',
+        hireabilityScore: 80,
+        skillsMatchScore: 75,
+        jobQualityScore: 75,
+        analyzedAt: '2026-11-28 09:00:00'
+      },
+      {
+        idSuffix: 'sort-worth-newer',
+        title: 'Worth Applying Newer Tie',
+        overallRecommendation: 'worth_applying',
+        hireabilityScore: 80,
+        skillsMatchScore: 75,
+        jobQualityScore: 75,
+        analyzedAt: '2026-11-29 09:00:00'
+      },
+      {
+        idSuffix: 'sort-worth-quality',
+        title: 'Worth Applying Higher Quality',
+        overallRecommendation: 'worth_applying',
+        hireabilityScore: 80,
+        skillsMatchScore: 75,
+        jobQualityScore: 88,
+        analyzedAt: '2026-11-27 09:00:00'
+      },
+      {
+        idSuffix: 'sort-worth-top',
+        title: 'Worth Applying Top Hireability',
+        overallRecommendation: 'worth_applying',
+        hireabilityScore: 84,
+        skillsMatchScore: 72,
+        jobQualityScore: 70,
+        analyzedAt: '2026-11-26 09:00:00'
+      },
+      {
+        idSuffix: 'sort-strong-2',
+        title: 'Strong Match Second',
+        overallRecommendation: 'strong_match',
+        hireabilityScore: 86,
+        skillsMatchScore: 85,
+        jobQualityScore: 80,
+        analyzedAt: '2026-11-25 09:00:00'
+      },
+      {
+        idSuffix: 'sort-strong-1',
+        title: 'Strong Match Oldest But Best',
+        overallRecommendation: 'strong_match',
+        hireabilityScore: 92,
+        skillsMatchScore: 90,
+        jobQualityScore: 85,
+        analyzedAt: '2026-11-24 09:00:00'
+      },
+      {
+        idSuffix: 'sort-reject-older',
+        title: 'Reject Older Lower Score',
+        overallRecommendation: 'reject',
+        hireabilityScore: 20,
+        skillsMatchScore: 25,
+        jobQualityScore: 30,
+        analyzedAt: '2026-11-23 09:00:00'
+      }
+    ];
+
+    for (const item of seededJobs) {
+      await seedAnalyzedJob(
+        repository,
+        {
+          idSuffix: item.idSuffix,
+          title: item.title,
+          company: `Co-${item.idSuffix}`,
+          priority: 'A',
+          skillsMatchScore: item.skillsMatchScore,
+          hireabilityScore: item.hireabilityScore,
+          jobQualityScore: item.jobQualityScore,
+          ukraineEligible: 'eligible',
+          overallRecommendation: item.overallRecommendation,
+          analyzedAt: item.analyzedAt,
+          discoveredAt: item.analyzedAt
+        },
+        db
+      );
+    }
+
+    const expectedOrder = [
+      'Strong Match Oldest But Best',
+      'Strong Match Second',
+      'Worth Applying Top Hireability',
+      'Worth Applying Higher Quality',
+      'Worth Applying Newer Tie',
+      'Worth Applying Older Tie',
+      'Maybe Higher Skills',
+      'Maybe Lower Skills',
+      'Low Priority Newer',
+      'Reject Newest Role',
+      'Reject Older Lower Score'
+    ];
+
+    const page1 = await repository.getVacanciesPage('all', 1, 5);
+    const page2 = await repository.getVacanciesPage('all', 2, 5);
+    const page3 = await repository.getVacanciesPage('all', 3, 5);
+
+    assert.equal(page1.totalCount, 11);
+    assert.equal(page1.totalPages, 3);
+    assert.deepEqual(
+      [...page1.items, ...page2.items, ...page3.items].map((item) => item.title),
+      expectedOrder
+    );
+
+    const { client, calls } = createMockTelegramClient();
+    const bot = new TelegramBotHandler({
+      allowedUserId: '123456',
+      repository,
+      telegramClient: client
+    });
+
+    await bot.handleUpdate({
+      message: { message_id: 1, from: { id: 123456 }, chat: { id: 123456 }, text: '/jobs' }
+    });
+
+    const jobsPage1Msg = calls.find((c) => c.method === 'sendMessage');
+    const jobsPage1Text = String(jobsPage1Msg?.body.text ?? '');
+    assert.match(jobsPage1Text, /1\. Strong Match Oldest But Best/);
+    assert.match(jobsPage1Text, /2\. Strong Match Second/);
+    assert.match(jobsPage1Text, /5\. Worth Applying Newer Tie/);
+    assert.ok(!jobsPage1Text.includes('Reject Newest Role'));
+
+    await bot.handleUpdate({
+      callback_query: {
+        id: 'cb-jobs-page-2',
+        from: { id: 123456 },
+        message: { message_id: 10, chat: { id: 123456 } },
+        data: 'v:page:all:2'
+      }
+    });
+    const jobsPage2Call = calls.filter((c) => c.method === 'editMessageText').pop();
+    const jobsPage2Text = String(jobsPage2Call?.body.text ?? '');
+    assert.match(jobsPage2Text, /6\. Worth Applying Older Tie/);
+    assert.match(jobsPage2Text, /9\. Low Priority Newer/);
+    assert.match(jobsPage2Text, /10\. Reject Newest Role/);
+
+    await bot.handleUpdate({
+      callback_query: {
+        id: 'cb-jobs-page-3',
+        from: { id: 123456 },
+        message: { message_id: 10, chat: { id: 123456 } },
+        data: 'v:page:all:3'
+      }
+    });
+    const jobsPage3Call = calls.filter((c) => c.method === 'editMessageText').pop();
+    const jobsPage3Text = String(jobsPage3Call?.body.text ?? '');
+    assert.match(jobsPage3Text, /11\. Reject Older Lower Score/);
+  });
+
+  it('preserves attractiveness ordering across Telegram filters, saved jobs, card navigation, and legacy lists', async () => {
+    const db = new InMemoryD1Database();
+    const repository = new D1JobRepository(db);
+
+    const rejectSavedId = await seedAnalyzedJob(
+      repository,
+      {
+        idSuffix: 'flt-reject-saved',
+        title: 'Saved Reject Job',
+        company: 'SavedRejectCo',
+        priority: 'A',
+        skillsMatchScore: 40,
+        hireabilityScore: 30,
+        jobQualityScore: 50,
+        ukraineEligible: 'not_eligible',
+        overallRecommendation: 'reject',
+        analyzedAt: '2026-12-01 12:00:00'
+      },
+      db
+    );
+    const worthSavedId = await seedAnalyzedJob(
+      repository,
+      {
+        idSuffix: 'flt-worth-saved',
+        title: 'Saved Worth Applying Job',
+        company: 'SavedWorthCo',
+        priority: 'B',
+        skillsMatchScore: 76,
+        hireabilityScore: 78,
+        jobQualityScore: 80,
+        ukraineEligible: 'eligible',
+        overallRecommendation: 'worth_applying',
+        analyzedAt: '2026-11-28 10:00:00'
+      },
+      db
+    );
+    const strongNewId = await seedAnalyzedJob(
+      repository,
+      {
+        idSuffix: 'flt-strong-new',
+        title: 'New Strong Match Job',
+        company: 'StrongNewCo',
+        priority: 'A',
+        skillsMatchScore: 91,
+        hireabilityScore: 90,
+        jobQualityScore: 85,
+        ukraineEligible: 'eligible',
+        overallRecommendation: 'strong_match',
+        analyzedAt: '2026-11-25 10:00:00'
+      },
+      db
+    );
+    await seedAnalyzedJob(
+      repository,
+      {
+        idSuffix: 'flt-maybe-new',
+        title: 'New Maybe Job',
+        company: 'MaybeNewCo',
+        priority: 'A',
+        skillsMatchScore: 60,
+        hireabilityScore: 62,
+        jobQualityScore: 65,
+        ukraineEligible: 'eligible',
+        overallRecommendation: 'maybe',
+        analyzedAt: '2026-12-01 11:00:00'
+      },
+      db
+    );
+
+    const { client, calls } = createMockTelegramClient();
+    const bot = new TelegramBotHandler({
+      allowedUserId: '123456',
+      repository,
+      telegramClient: client
+    });
+
+    await bot.handleUpdate({
+      callback_query: {
+        id: 'cb-save-reject',
+        from: { id: 123456 },
+        message: { message_id: 20, chat: { id: 123456 } },
+        data: `fb:save:${rejectSavedId}`
+      }
+    });
+    await bot.handleUpdate({
+      callback_query: {
+        id: 'cb-save-worth',
+        from: { id: 123456 },
+        message: { message_id: 21, chat: { id: 123456 } },
+        data: `fb:save:${worthSavedId}`
+      }
+    });
+
+    const savedPage = await repository.getVacanciesPage('saved', 1, 5);
+    assert.deepEqual(
+      savedPage.items.map((item) => item.title),
+      ['Saved Worth Applying Job', 'Saved Reject Job']
+    );
+
+    const newPage = await repository.getVacanciesPage('new', 1, 5);
+    assert.deepEqual(
+      newPage.items.map((item) => item.title),
+      ['New Strong Match Job', 'New Maybe Job']
+    );
+
+    const strongPage = await repository.getVacanciesPage('strong_match', 1, 5);
+    assert.deepEqual(
+      strongPage.items.map((item) => item.jobId),
+      [strongNewId]
+    );
+
+    const recentLegacy = await repository.getRecentAnalyzedJobs(10, 0);
+    assert.deepEqual(
+      recentLegacy.map((item) => item.title),
+      ['New Strong Match Job', 'Saved Worth Applying Job', 'New Maybe Job', 'Saved Reject Job']
+    );
+
+    const savedLegacy = await repository.getSavedJobs(10, 0);
+    assert.deepEqual(
+      savedLegacy.map((item) => item.title),
+      ['Saved Worth Applying Job', 'Saved Reject Job']
+    );
+
+    await bot.handleUpdate({
+      callback_query: {
+        id: 'cb-flt-saved',
+        from: { id: 123456 },
+        message: { message_id: 30, chat: { id: 123456 } },
+        data: 'v:flt:saved'
+      }
+    });
+    const savedFilterEdit = calls.filter((c) => c.method === 'editMessageText').pop();
+    const savedFilterText = String(savedFilterEdit?.body.text ?? '');
+    assert.ok(
+      savedFilterText.indexOf('Saved Worth Applying Job') <
+        savedFilterText.indexOf('Saved Reject Job')
+    );
+
+    await bot.handleUpdate({
+      callback_query: {
+        id: 'cb-open-saved-first',
+        from: { id: 123456 },
+        message: { message_id: 30, chat: { id: 123456 } },
+        data: `v:open:${worthSavedId}:saved:1`
+      }
+    });
+    const openedCardEdit = calls.filter((c) => c.method === 'editMessageText').pop();
+    assert.match(String(openedCardEdit?.body.text ?? ''), /Saved Worth Applying Job/);
+
+    await bot.handleUpdate({
+      callback_query: {
+        id: 'cb-return-saved',
+        from: { id: 123456 },
+        message: { message_id: 30, chat: { id: 123456 } },
+        data: 'v:page:saved:1'
+      }
+    });
+    const returnedListEdit = calls.filter((c) => c.method === 'editMessageText').pop();
+    assert.match(String(returnedListEdit?.body.text ?? ''), /Избранные вакансии/);
   });
 });
 
