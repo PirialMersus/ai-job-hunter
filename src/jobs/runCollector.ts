@@ -230,7 +230,7 @@ export async function runCollectorPipeline(options: {
         new GeminiProvider({
           providerName: 'gemini-lite',
           apiKey: env.GEMINI_API_KEY,
-          modelName: env.GEMINI_LITE_MODEL || 'gemini-2.5-flash-lite',
+          modelName: env.GEMINI_LITE_MODEL || 'gemini-3.5-flash-lite',
           timeoutMs: 45000
         }),
         new GroqProvider({

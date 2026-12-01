@@ -905,7 +905,7 @@ describe('AiRouter and persistent analysisProcessor', () => {
     const liteProvider = new GeminiProvider({
       providerName: 'gemini-lite',
       apiKey: 'test-gemini-key',
-      modelName: 'gemini-2.5-flash-lite',
+      modelName: 'gemini-3.5-flash-lite',
       fetchFn: (async () => {
         liteCalls += 1;
         return new Response(
@@ -945,12 +945,12 @@ describe('AiRouter and persistent analysisProcessor', () => {
     };
 
     const first = await router.analyzeVacancy(sampleInput);
-    assert.equal(first.aiProviderUsed, 'gemini-lite:gemini-2.5-flash-lite');
+    assert.equal(first.aiProviderUsed, 'gemini-lite:gemini-3.5-flash-lite');
     assert.equal(flashCalls, 1);
     assert.equal(liteCalls, 1);
 
     const second = await router.analyzeVacancy(sampleInput);
-    assert.equal(second.aiProviderUsed, 'gemini-lite:gemini-2.5-flash-lite');
+    assert.equal(second.aiProviderUsed, 'gemini-lite:gemini-3.5-flash-lite');
     assert.equal(flashCalls, 1);
     assert.equal(liteCalls, 2);
   });
