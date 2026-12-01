@@ -301,6 +301,7 @@ describe('Cloudflare Worker routes, Telegram webhook, Internal API, and Cron', (
     assert.match(wranglerToml, /migrations_dir\s*=\s*"migrations"/);
     assert.match(wranglerToml, /\[\[d1_databases\]\]/);
     assert.match(wranglerToml, /0 \*\/3 \* \* \*/);
+    assert.match(wranglerToml, /\*\/30 \* \* \* \*/);
     assert.match(wranglerToml, /0 6,7 \* \* \*/);
 
     const workflowYaml = readFileSync(
@@ -511,5 +512,90 @@ describe('Cloudflare Worker routes, Telegram webhook, Internal API, and Cron', (
     assert.equal(successQueueRun.lockAcquired, true);
     assert.equal(successQueueRun.jobsAnalyzed, 1);
     assert.equal(sourceFetchCalled, 0);
+  });
+
+  it('dispatches queue-processor.yml on */30 cron with batch_size=10, handles API errors, and skips when lock is active', async () => {
+    const db = new InMemoryD1Database();
+    const repository = new D1JobRepository(db);
+    const dispatchCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let shouldFailGithub = false;
+
+    const app = createWorkerApp({
+      fetchFn: (async (url, init) => {
+        const urlString = String(url);
+        if (urlString.includes('api.github.com')) {
+          const parsedBody = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+          dispatchCalls.push({ url: urlString, body: parsedBody });
+          if (shouldFailGithub) {
+            return new Response('Internal Server Error', { status: 500 });
+          }
+          return new Response(null, { status: 204 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }) as typeof fetch
+    });
+
+    const env = {
+      DB: db,
+      TELEGRAM_BOT_TOKEN: 'tg-token',
+      TELEGRAM_ALLOWED_USER_ID: '123456',
+      TELEGRAM_WEBHOOK_SECRET: 'wh-secret',
+      INTERNAL_API_SECRET: 'internal-secret',
+      GITHUB_TOKEN: 'super-secret-gh-token',
+      GITHUB_OWNER: 'PirialMersus',
+      GITHUB_REPO: 'ai-job-hunter'
+    };
+
+    const waitUntilPromises: Promise<unknown>[] = [];
+    await app.scheduled(
+      { cron: '*/30 * * * *', scheduledTime: Date.now() },
+      env,
+      { waitUntil: (promise) => waitUntilPromises.push(promise) }
+    );
+    await Promise.all(waitUntilPromises);
+
+    assert.equal(dispatchCalls.length, 1);
+    assert.match(dispatchCalls[0]!.url, /\/actions\/workflows\/queue-processor\.yml\/dispatches$/);
+    assert.deepEqual(dispatchCalls[0]!.body, {
+      ref: 'main',
+      inputs: { batch_size: '10' }
+    });
+
+    const lastSuccessRaw = await repository.getSetting('last_github_dispatch_result');
+    assert.ok(lastSuccessRaw !== null);
+    assert.ok(!lastSuccessRaw.includes('super-secret-gh-token'));
+    const lastSuccess = JSON.parse(lastSuccessRaw) as { triggered: boolean; workflowId: string };
+    assert.equal(lastSuccess.triggered, true);
+    assert.equal(lastSuccess.workflowId, 'queue-processor.yml');
+
+    shouldFailGithub = true;
+    const errorPromises: Promise<unknown>[] = [];
+    await app.scheduled(
+      { cron: '*/30 * * * *', scheduledTime: Date.now() },
+      env,
+      { waitUntil: (promise) => errorPromises.push(promise) }
+    );
+    await Promise.all(errorPromises);
+
+    const lastErrorRaw = await repository.getSetting('last_github_dispatch_result');
+    assert.ok(lastErrorRaw !== null);
+    assert.ok(!lastErrorRaw.includes('super-secret-gh-token'));
+    const lastError = JSON.parse(lastErrorRaw) as { triggered: boolean; httpStatus?: number };
+    assert.equal(lastError.triggered, false);
+    assert.equal(lastError.httpStatus, 500);
+
+    shouldFailGithub = false;
+    const runId = await repository.acquireRunLock('collector_and_ai', 900);
+    assert.ok(runId !== null);
+
+    const skippedPromises: Promise<unknown>[] = [];
+    await app.scheduled(
+      { cron: '*/30 * * * *', scheduledTime: Date.now() },
+      env,
+      { waitUntil: (promise) => skippedPromises.push(promise) }
+    );
+    await Promise.all(skippedPromises);
+
+    assert.equal(dispatchCalls.length, 2);
   });
 });

@@ -97,12 +97,13 @@ function isAuthorizedInternalRequest(request: Request, env: WorkerEnv): boolean 
 export async function triggerGitHubCollectorWorkflow(
   env: WorkerEnv,
   fetchFn: FetchFunction = fetch,
-  repository?: D1JobRepository
+  repository?: D1JobRepository,
+  options?: { workflowId?: string; inputs?: Record<string, string> }
 ): Promise<{ triggered: boolean; httpStatus?: number; reason?: string }> {
   const token = (env.GITHUB_TOKEN ?? '').trim();
   const owner = (env.GITHUB_OWNER ?? '').trim();
   const repo = (env.GITHUB_REPO ?? '').trim();
-  const workflowId = (env.GITHUB_WORKFLOW_ID ?? 'job-hunter.yml').trim();
+  const workflowId = (options?.workflowId ?? env.GITHUB_WORKFLOW_ID ?? 'job-hunter.yml').trim();
 
   if (!token || !owner || !repo) {
     const result = {
@@ -112,13 +113,14 @@ export async function triggerGitHubCollectorWorkflow(
     if (repository) {
       await repository.setSetting(
         'last_github_dispatch_result',
-        JSON.stringify({ ...result, at: new Date().toISOString() })
+        JSON.stringify({ ...result, workflowId, at: new Date().toISOString() })
       );
     }
     return result;
   }
 
   const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/${encodeURIComponent(workflowId)}/dispatches`;
+  const payload = options?.inputs ? { ref: 'main', inputs: options.inputs } : { ref: 'main' };
   const response = await fetchFn(url, {
     method: 'POST',
     headers: {
@@ -127,7 +129,7 @@ export async function triggerGitHubCollectorWorkflow(
       'User-Agent': 'ai-job-hunter-worker',
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify({ ref: 'main' })
+    body: JSON.stringify(payload)
   });
 
   if (!response.ok) {
@@ -139,21 +141,57 @@ export async function triggerGitHubCollectorWorkflow(
     if (repository) {
       await repository.setSetting(
         'last_github_dispatch_result',
-        JSON.stringify({ ...result, at: new Date().toISOString() })
+        JSON.stringify({ ...result, workflowId, at: new Date().toISOString() })
       );
     }
     return result;
   }
 
   const successResult = { triggered: true, httpStatus: response.status };
-  console.log('GitHub dispatch succeeded:', JSON.stringify(successResult));
+  console.log('GitHub dispatch succeeded:', JSON.stringify({ ...successResult, workflowId }));
   if (repository) {
     await repository.setSetting(
       'last_github_dispatch_result',
-      JSON.stringify({ ...successResult, at: new Date().toISOString() })
+      JSON.stringify({ ...successResult, workflowId, at: new Date().toISOString() })
     );
   }
   return successResult;
+}
+
+export async function triggerGitHubQueueProcessorWorkflow(
+  env: WorkerEnv,
+  fetchFn: FetchFunction = fetch,
+  repository?: D1JobRepository
+): Promise<{ triggered: boolean; httpStatus?: number; reason?: string }> {
+  if (repository) {
+    const activeLockRaw = await repository.getSetting('run_lock_collector_and_ai');
+    if (activeLockRaw) {
+      try {
+        const parsed = JSON.parse(activeLockRaw) as { expiresAtMs?: number };
+        if (typeof parsed.expiresAtMs === 'number' && parsed.expiresAtMs > Date.now()) {
+          const skippedResult = {
+            triggered: false,
+            reason: 'Skipped queue-processor dispatch: collector_and_ai run is already in progress'
+          };
+          await repository.setSetting(
+            'last_github_dispatch_result',
+            JSON.stringify({
+              ...skippedResult,
+              workflowId: 'queue-processor.yml',
+              at: new Date().toISOString()
+            })
+          );
+          return skippedResult;
+        }
+      } catch {
+      }
+    }
+  }
+
+  return await triggerGitHubCollectorWorkflow(env, fetchFn, repository, {
+    workflowId: 'queue-processor.yml',
+    inputs: { batch_size: '10' }
+  });
 }
 
 export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
@@ -493,6 +531,27 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
             await sendPendingInstantAlerts(repository, telegramClient, env.TELEGRAM_ALLOWED_USER_ID);
           } catch (error) {
             console.error('Instant alerts cron failed:', error instanceof Error ? error.message : String(error));
+          }
+          return;
+        }
+
+        if (event.cron === '*/30 * * * *') {
+          try {
+            await triggerGitHubQueueProcessorWorkflow(env, fetchFn, repository);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            console.error('GitHub queue-processor dispatch failed:', message);
+            await repository
+              .setSetting(
+                'last_github_dispatch_result',
+                JSON.stringify({
+                  triggered: false,
+                  workflowId: 'queue-processor.yml',
+                  reason: message,
+                  at: new Date().toISOString()
+                })
+              )
+              .catch(() => undefined);
           }
           return;
         }
