@@ -437,6 +437,16 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
             queueItemId: string;
             jobId: string;
             analysis: StructuredJobAnalysis;
+            providerName?: string;
+            modelName?: string | null;
+            events?: Array<{
+              providerName: string;
+              modelName: string | null;
+              eventType: 'success' | 'error' | 'fallback' | 'deferred';
+              errorKind: string | null;
+              httpStatus: number | null;
+              message: string | null;
+            }>;
           }>(request, MAX_INTERNAL_BODY_BYTES);
           if (!parsed.ok) {
             return parsed.response;
@@ -444,7 +454,13 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
           if (!parsed.data.queueItemId || !parsed.data.jobId || !parsed.data.analysis) {
             return jsonResponse({ error: 'Missing required completion fields' }, 400);
           }
-          await repository.saveAnalysisResult(parsed.data.jobId, parsed.data.analysis);
+          const telemetry = parsed.data.providerName
+            ? { providerName: parsed.data.providerName, modelName: parsed.data.modelName ?? null }
+            : undefined;
+          await repository.saveAnalysisResult(parsed.data.jobId, parsed.data.analysis, telemetry);
+          if (Array.isArray(parsed.data.events) && parsed.data.events.length > 0) {
+            await repository.recordAiProviderEvents(parsed.data.jobId, parsed.data.events);
+          }
           await repository.markCompleted(parsed.data.queueItemId);
           return jsonResponse({ ok: true }, 200);
         }

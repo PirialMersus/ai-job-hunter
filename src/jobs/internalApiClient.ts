@@ -184,6 +184,16 @@ export class WorkerInternalApiClient {
     queueItemId: string;
     jobId: string;
     analysis: StructuredJobAnalysis;
+    providerName?: string;
+    modelName?: string | null;
+    events?: Array<{
+      providerName: string;
+      modelName: string | null;
+      eventType: 'success' | 'error' | 'fallback' | 'deferred';
+      errorKind: string | null;
+      httpStatus: number | null;
+      message: string | null;
+    }>;
   }): Promise<void> {
     await this.requestJson('POST', '/internal/queue/complete', params);
   }

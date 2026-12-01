@@ -31,8 +31,8 @@ import type {
 export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   digestTimeKyiv: '09:00',
   instantAlertsEnabled: true,
-  instantMinHireabilityScore: 80,
-  instantMinSkillsMatchScore: 80,
+  instantMinHireabilityScore: 70,
+  instantMinSkillsMatchScore: 70,
   instantMinJobQualityScore: 70,
   maxDigestJobs: 10,
   includePriorityB: true,
