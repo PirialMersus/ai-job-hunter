@@ -14,6 +14,7 @@ interface GeminiApiResponse {
 }
 
 export interface GeminiProviderConfig {
+  providerName?: string;
   apiKey: string | undefined;
   modelName?: string;
   enabled?: boolean;
@@ -22,7 +23,7 @@ export interface GeminiProviderConfig {
 }
 
 export class GeminiProvider implements AiAnalysisProvider {
-  readonly providerName = 'gemini';
+  readonly providerName: string;
   private readonly apiKey: string;
   private readonly modelName: string;
   private readonly enabled: boolean;
@@ -30,6 +31,7 @@ export class GeminiProvider implements AiAnalysisProvider {
   private readonly fetchFn: FetchFunction;
 
   constructor(config: GeminiProviderConfig) {
+    this.providerName = (config.providerName ?? 'gemini').trim() || 'gemini';
     this.apiKey = (config.apiKey ?? '').trim();
     this.modelName = (config.modelName ?? 'gemini-2.5-flash').trim();
     this.enabled = config.enabled ?? true;

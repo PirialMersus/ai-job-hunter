@@ -227,6 +227,12 @@ export async function runCollectorPipeline(options: {
           modelName: env.GEMINI_MODEL || 'gemini-2.5-flash',
           timeoutMs: 45000
         }),
+        new GeminiProvider({
+          providerName: 'gemini-lite',
+          apiKey: env.GEMINI_API_KEY,
+          modelName: env.GEMINI_LITE_MODEL || 'gemini-2.5-flash-lite',
+          timeoutMs: 45000
+        }),
         new GroqProvider({
           apiKey: env.GROQ_API_KEY,
           modelName: env.GROQ_MODEL || 'openai/gpt-oss-20b',

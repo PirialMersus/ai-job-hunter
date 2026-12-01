@@ -7,6 +7,7 @@ import { collectJobsFromSources } from '../src/core/jobCollector.js';
 import type { AiAnalysisInput, AiAnalysisProvider, JobSourceAdapter } from '../src/domain/interfaces.js';
 import type { RawDiscoveredJob, StructuredJobAnalysis } from '../src/domain/types.js';
 import { AiProviderError } from '../src/providers/ai/aiErrors.js';
+import { GeminiProvider } from '../src/providers/ai/geminiProvider.js';
 import { D1JobRepository } from '../src/worker/d1Repository.js';
 import { createValidAiJsonString } from './helpers/aiTestFixtures.js';
 import { InMemoryD1Database } from './helpers/inMemoryD1.js';
@@ -883,5 +884,187 @@ describe('AiRouter and persistent analysisProcessor', () => {
 
     await assert.rejects(() => router.analyzeVacancy(sampleInput));
     assert.equal(persistentFailingCalls, 2);
+  });
+
+  it('switches from Gemini Flash on daily_quota to Gemini Flash-Lite and skips exhausted Flash on next call', async () => {
+    let flashCalls = 0;
+    let liteCalls = 0;
+
+    const flashProvider = new GeminiProvider({
+      apiKey: 'test-gemini-key',
+      modelName: 'gemini-2.5-flash',
+      fetchFn: (async () => {
+        flashCalls += 1;
+        return new Response(
+          JSON.stringify({ error: { message: 'Quota exceeded for requests per day (RPD)' } }),
+          { status: 429 }
+        );
+      }) as typeof fetch
+    });
+
+    const liteProvider = new GeminiProvider({
+      providerName: 'gemini-lite',
+      apiKey: 'test-gemini-key',
+      modelName: 'gemini-2.5-flash-lite',
+      fetchFn: (async () => {
+        liteCalls += 1;
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: createValidAiJsonString() }] } }]
+          }),
+          { status: 200 }
+        );
+      }) as typeof fetch
+    });
+
+    const groqProvider = createMockSuccessProvider('groq');
+    const router = new AiRouter([flashProvider, liteProvider, groqProvider], {
+      sleepFn: async () => undefined
+    });
+
+    const sampleInput: AiAnalysisInput = {
+      job: {
+        sourceId: 'dou-rss',
+        sourceName: 'DOU',
+        externalId: 'lite-1',
+        originalUrl: 'https://example.com/lite-1',
+        title: 'React Developer',
+        company: 'Acme',
+        rawDescription: 'React TypeScript',
+        location: 'Remote',
+        workFormatHint: 'remote',
+        employmentTypeHint: 'full_time',
+        salaryTextHint: null,
+        publishedAt: null
+      },
+      canonicalUrl: 'https://example.com/lite-1',
+      priority: 'A',
+      matchedCategoryLabel: 'Frontend',
+      candidateProfile: (await import('../src/domain/candidateProfile.js')).CORE_CANDIDATE_PROFILE,
+      recentFeedbackSummary: null
+    };
+
+    const first = await router.analyzeVacancy(sampleInput);
+    assert.equal(first.aiProviderUsed, 'gemini-lite:gemini-2.5-flash-lite');
+    assert.equal(flashCalls, 1);
+    assert.equal(liteCalls, 1);
+
+    const second = await router.analyzeVacancy(sampleInput);
+    assert.equal(second.aiProviderUsed, 'gemini-lite:gemini-2.5-flash-lite');
+    assert.equal(flashCalls, 1);
+    assert.equal(liteCalls, 2);
+  });
+
+  it('switches from Gemini Flash on rpm_or_tpm rate_limit directly to available Gemini Flash-Lite', async () => {
+    const flashProvider = createMockFailingProvider('gemini', 'rate_limit');
+    const liteProvider = createMockSuccessProvider('gemini-lite');
+    const groqProvider = createMockSuccessProvider('groq');
+
+    const router = new AiRouter([flashProvider, liteProvider, groqProvider], {
+      sleepFn: async () => undefined
+    });
+
+    const sampleInput: AiAnalysisInput = {
+      job: {
+        sourceId: 'dou-rss',
+        sourceName: 'DOU',
+        externalId: 'lite-2',
+        originalUrl: 'https://example.com/lite-2',
+        title: 'TypeScript Engineer',
+        company: 'Acme',
+        rawDescription: 'TypeScript Next.js',
+        location: 'Remote',
+        workFormatHint: 'remote',
+        employmentTypeHint: 'full_time',
+        salaryTextHint: null,
+        publishedAt: null
+      },
+      canonicalUrl: 'https://example.com/lite-2',
+      priority: 'A',
+      matchedCategoryLabel: 'Frontend',
+      candidateProfile: (await import('../src/domain/candidateProfile.js')).CORE_CANDIDATE_PROFILE,
+      recentFeedbackSummary: null
+    };
+
+    const result = await router.analyzeVacancy(sampleInput);
+    assert.equal(result.aiProviderUsed, 'gemini-lite');
+  });
+
+  it('does not block Groq and OpenRouter when Gemini Flash-Lite fails', async () => {
+    const flashProvider = createMockFailingProvider('gemini', 'rate_limit');
+    const liteProvider = createMockFailingProvider('gemini-lite', 'http_error');
+    const groqProvider = createMockFailingProvider('groq', 'rate_limit');
+    const openRouterProvider = createMockSuccessProvider('openrouter');
+
+    const router = new AiRouter([flashProvider, liteProvider, groqProvider, openRouterProvider], {
+      sleepFn: async () => undefined
+    });
+
+    const sampleInput: AiAnalysisInput = {
+      job: {
+        sourceId: 'dou-rss',
+        sourceName: 'DOU',
+        externalId: 'lite-3',
+        originalUrl: 'https://example.com/lite-3',
+        title: 'Frontend Engineer',
+        company: 'Acme',
+        rawDescription: 'React',
+        location: 'Remote',
+        workFormatHint: 'remote',
+        employmentTypeHint: 'full_time',
+        salaryTextHint: null,
+        publishedAt: null
+      },
+      canonicalUrl: 'https://example.com/lite-3',
+      priority: 'A',
+      matchedCategoryLabel: 'Frontend',
+      candidateProfile: (await import('../src/domain/candidateProfile.js')).CORE_CANDIDATE_PROFILE,
+      recentFeedbackSummary: null
+    };
+
+    const result = await router.analyzeVacancy(sampleInput);
+    assert.equal(result.aiProviderUsed, 'openrouter');
+  });
+
+  it('skips both Gemini providers when GEMINI_API_KEY is missing', async () => {
+    const flashProvider = new GeminiProvider({ apiKey: undefined });
+    const liteProvider = new GeminiProvider({
+      providerName: 'gemini-lite',
+      apiKey: '',
+      modelName: 'gemini-2.5-flash-lite'
+    });
+    const groqProvider = createMockSuccessProvider('groq');
+
+    assert.equal(flashProvider.isConfigured(), false);
+    assert.equal(liteProvider.isConfigured(), false);
+
+    const router = new AiRouter([flashProvider, liteProvider, groqProvider], {
+      sleepFn: async () => undefined
+    });
+
+    const sampleInput: AiAnalysisInput = {
+      job: {
+        sourceId: 'dou-rss',
+        sourceName: 'DOU',
+        externalId: 'lite-4',
+        originalUrl: 'https://example.com/lite-4',
+        title: 'Frontend Engineer',
+        company: 'Acme',
+        rawDescription: 'React',
+        location: 'Remote',
+        workFormatHint: 'remote',
+        employmentTypeHint: 'full_time',
+        salaryTextHint: null,
+        publishedAt: null
+      },
+      canonicalUrl: 'https://example.com/lite-4',
+      priority: 'A',
+      matchedCategoryLabel: 'Frontend',
+      candidateProfile: (await import('../src/domain/candidateProfile.js')).CORE_CANDIDATE_PROFILE,
+      recentFeedbackSummary: null
+    };
+
+    const result = await router.analyzeVacancy(sampleInput);
+    assert.equal(result.aiProviderUsed, 'groq');
   });
 });
