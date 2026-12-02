@@ -44,6 +44,7 @@ export interface TelegramUpdate {
 export interface TelegramBotHandlerConfig {
   allowedUserId: string;
   userChatIds?: Readonly<Record<string, string>>;
+  notifyAdminOnVisitor?: boolean;
   repository: D1JobRepository;
   telegramClient: TelegramClient;
   coverLetterAiCompleter?: CoverLetterAiCompleter;
@@ -95,6 +96,7 @@ export const DEFAULT_BOT_COMMANDS: readonly BotCommand[] = [
 export class TelegramBotHandler {
   private readonly allowedUserId: string;
   private readonly userIdByChatId: Map<string, string>;
+  private readonly notifyAdminOnVisitor: boolean;
   private readonly repository: D1JobRepository;
   private readonly telegramClient: TelegramClient;
   private readonly coverLetterAiCompleter: CoverLetterAiCompleter | undefined;
@@ -104,6 +106,7 @@ export class TelegramBotHandler {
 
   constructor(config: TelegramBotHandlerConfig) {
     this.allowedUserId = String(config.allowedUserId).trim();
+    this.notifyAdminOnVisitor = config.notifyAdminOnVisitor ?? false;
     this.userIdByChatId = new Map<string, string>();
     if (this.allowedUserId.length > 0 && this.allowedUserId !== '0') {
       this.userIdByChatId.set(this.allowedUserId, 'primary');
@@ -129,6 +132,25 @@ export class TelegramBotHandler {
     return this.userIdByChatId.get(String(telegramUserId)) ?? null;
   }
 
+  private async notifyAdminAboutVisitor(
+    senderId: number | undefined,
+    chatId: number,
+    text: string,
+    authorized: boolean
+  ): Promise<void> {
+    if (!this.allowedUserId || this.allowedUserId === '0') {
+      return;
+    }
+    const statusLabel = authorized ? 'Авторизованный пользователь нажал /start' : 'Попытка входа (неавторизованный пользователь)';
+    const message = [
+      statusLabel,
+      `ID: ${senderId ?? 'unknown'}`,
+      `Chat ID: ${chatId}`,
+      `Текст: ${text || '(пусто)'}`
+    ].join('\n');
+    await this.telegramClient.sendMessage(this.allowedUserId, message).catch(() => undefined);
+  }
+
   private isAuthorizedUser(userId: number | undefined): boolean {
     return this.resolveAuthorizedUserId(userId) !== null;
   }
@@ -138,13 +160,21 @@ export class TelegramBotHandler {
       const senderId = update.message.from?.id;
       const chatId = update.message.chat.id;
 
-      if (!this.isAuthorizedUser(senderId)) {
-        return { handled: true, authorized: false, action: 'rejected_unauthorized_message' };
-      }
-
       const rawText = (update.message.text ?? '').trim();
       const command =
         REPLY_BUTTON_TO_COMMAND[rawText] ?? (rawText.split(/\s+/)[0]?.toLowerCase() ?? '');
+
+      if (!this.isAuthorizedUser(senderId)) {
+        if (this.notifyAdminOnVisitor) {
+          await this.notifyAdminAboutVisitor(senderId, chatId, rawText, false);
+        }
+        return { handled: true, authorized: false, action: 'rejected_unauthorized_message' };
+      }
+
+      if (this.notifyAdminOnVisitor && command === '/start' && senderId !== undefined && String(senderId) !== this.allowedUserId) {
+        await this.notifyAdminAboutVisitor(senderId, chatId, rawText, true);
+      }
+
       return await this.handleCommand(chatId, command);
     }
 

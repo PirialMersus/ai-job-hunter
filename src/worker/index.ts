@@ -236,6 +236,7 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
         });
         const botHandler = new TelegramBotHandler({
           allowedUserId: env.TELEGRAM_ALLOWED_USER_ID,
+          notifyAdminOnVisitor: true,
           userChatIds: {
             primary: env.TELEGRAM_ALLOWED_USER_ID,
             oleg: env.OLEG_TELEGRAM_USER_ID ?? 'REPLACE_WITH_OLEG_TELEGRAM_ID'
