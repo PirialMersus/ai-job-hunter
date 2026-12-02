@@ -302,7 +302,7 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
             }
           );
 
-          if (finishedRun && env.TELEGRAM_ALLOWED_USER_ID) {
+          if (finishedRun && finishedRun.status === 'failed' && env.TELEGRAM_ALLOWED_USER_ID) {
             try {
               const telegramClient = new TelegramClient({
                 botToken: env.TELEGRAM_BOT_TOKEN,
