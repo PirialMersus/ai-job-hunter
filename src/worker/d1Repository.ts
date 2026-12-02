@@ -143,10 +143,10 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
       .run();
   }
 
-  async findExistingByDedupeHash(dedupeHash: string): Promise<string | null> {
+  async findExistingByDedupeHash(dedupeHash: string, userId = 'primary'): Promise<string | null> {
     const row = await this.database
-      .prepare(`SELECT id FROM jobs WHERE dedupe_hash = ? LIMIT 1`)
-      .bind(dedupeHash)
+      .prepare(`SELECT id FROM jobs WHERE dedupe_hash = ? AND user_id = ? LIMIT 1`)
+      .bind(dedupeHash, userId)
       .first<{ id: string }>();
 
     return row?.id ?? null;
@@ -211,6 +211,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
 
   async insertQueuedJob(params: {
     id: string;
+    userId?: string;
     dedupeHash: string;
     canonicalUrl: string;
     contentHash: string;
@@ -220,16 +221,18 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
     prefilterScore: number;
     contacts: PublicContacts;
   }): Promise<void> {
+    const userId = params.userId ?? 'primary';
     await this.database
       .prepare(
         `INSERT INTO jobs (
-          id, dedupe_hash, source_id, external_id, original_url, canonical_url,
+          id, user_id, dedupe_hash, source_id, external_id, original_url, canonical_url,
           title, company, raw_description, content_hash, category_priority, matched_category_label,
           prefilter_score, location, work_format, employment_type, contacts_json, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued_for_ai')`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued_for_ai')`
       )
       .bind(
         params.id,
+        userId,
         params.dedupeHash,
         params.job.sourceId,
         params.job.externalId,

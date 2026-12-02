@@ -1,4 +1,5 @@
 import { normalizeCompanyName, normalizeJobTitle } from './deduplicator.js';
+import type { ProfilePreFilterRules } from '../domain/candidateProfile.js';
 import type {
   JobPriority,
   PreFilterDecision,
@@ -197,10 +198,14 @@ function evaluateLocationAdjustment(job: RawDiscoveredJob): {
 
 export function evaluateVacancyPreFilter(
   job: RawDiscoveredJob,
-  suppressedPatterns: readonly SuppressedPattern[] = []
+  suppressedPatterns: readonly SuppressedPattern[] = [],
+  profileRules?: ProfilePreFilterRules
 ): PreFilterDecision {
   const combinedText = `${job.title} ${job.location} ${job.rawDescription}`.toLowerCase();
   const normalizedTitle = job.title.toLowerCase();
+  const hardRejectionPatterns = profileRules?.hardRejectionPatterns ?? HARD_REJECTION_PATTERNS;
+  const categoryRules = profileRules?.categoryRules ?? CATEGORY_MATCHER_RULES;
+  const techBonusKeywords = profileRules?.techBonusKeywords ?? CANDIDATE_TECH_BONUS_KEYWORDS;
 
   if (isMatchedBySuppressedPatterns(job, suppressedPatterns)) {
     return {
@@ -215,7 +220,7 @@ export function evaluateVacancyPreFilter(
     };
   }
 
-  for (const rule of HARD_REJECTION_PATTERNS) {
+  for (const rule of hardRejectionPatterns) {
     if (rule.pattern.test(combinedText)) {
       return {
         accepted: false,
@@ -233,7 +238,7 @@ export function evaluateVacancyPreFilter(
   let matchedRule: CategoryMatcherRule | null = null;
   const matchReasons: string[] = [];
 
-  for (const rule of CATEGORY_MATCHER_RULES) {
+  for (const rule of categoryRules) {
     const matchedTitleKeywords = rule.titleKeywords.filter((keyword) =>
       normalizedTitle.includes(keyword)
     );
@@ -245,7 +250,7 @@ export function evaluateVacancyPreFilter(
   }
 
   if (matchedRule === null) {
-    for (const rule of CATEGORY_MATCHER_RULES) {
+    for (const rule of categoryRules) {
       const matchedBodyKeywords = rule.bodyKeywords.filter((keyword) =>
         combinedText.includes(keyword)
       );
@@ -270,11 +275,12 @@ export function evaluateVacancyPreFilter(
     };
   }
 
-  const matchedTechCount = CANDIDATE_TECH_BONUS_KEYWORDS.filter((tech) =>
+  const matchedTechCount = techBonusKeywords.filter((tech) =>
     combinedText.includes(tech)
   ).length;
 
   if (
+    profileRules === undefined &&
     NON_DEV_ROLE_PATTERN.test(normalizedTitle) &&
     !DEV_TITLE_SIGNAL_PATTERN.test(normalizedTitle) &&
     matchedTechCount < 2

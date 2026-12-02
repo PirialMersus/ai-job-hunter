@@ -22,6 +22,7 @@ export interface WorkerEnv {
   DB: D1DatabaseLike;
   TELEGRAM_BOT_TOKEN: string;
   TELEGRAM_ALLOWED_USER_ID: string;
+  OLEG_TELEGRAM_USER_ID?: string;
   TELEGRAM_WEBHOOK_SECRET: string;
   INTERNAL_API_SECRET: string;
   GITHUB_TOKEN?: string;
@@ -235,6 +236,10 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
         });
         const botHandler = new TelegramBotHandler({
           allowedUserId: env.TELEGRAM_ALLOWED_USER_ID,
+          userChatIds: {
+            primary: env.TELEGRAM_ALLOWED_USER_ID,
+            oleg: env.OLEG_TELEGRAM_USER_ID ?? 'REPLACE_WITH_OLEG_TELEGRAM_ID'
+          },
           repository,
           telegramClient,
           onManualDispatchRequest: () =>
@@ -302,7 +307,7 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
             }
           );
 
-          if (finishedRun && finishedRun.status === 'failed' && env.TELEGRAM_ALLOWED_USER_ID) {
+          if (finishedRun && env.TELEGRAM_ALLOWED_USER_ID) {
             try {
               const telegramClient = new TelegramClient({
                 botToken: env.TELEGRAM_BOT_TOKEN,

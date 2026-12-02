@@ -43,6 +43,7 @@ export interface TelegramUpdate {
 
 export interface TelegramBotHandlerConfig {
   allowedUserId: string;
+  userChatIds?: Readonly<Record<string, string>>;
   repository: D1JobRepository;
   telegramClient: TelegramClient;
   coverLetterAiCompleter?: CoverLetterAiCompleter;
@@ -93,6 +94,7 @@ export const DEFAULT_BOT_COMMANDS: readonly BotCommand[] = [
 
 export class TelegramBotHandler {
   private readonly allowedUserId: string;
+  private readonly userIdByChatId: Map<string, string>;
   private readonly repository: D1JobRepository;
   private readonly telegramClient: TelegramClient;
   private readonly coverLetterAiCompleter: CoverLetterAiCompleter | undefined;
@@ -102,17 +104,33 @@ export class TelegramBotHandler {
 
   constructor(config: TelegramBotHandlerConfig) {
     this.allowedUserId = String(config.allowedUserId).trim();
+    this.userIdByChatId = new Map<string, string>();
+    if (this.allowedUserId.length > 0 && this.allowedUserId !== '0') {
+      this.userIdByChatId.set(this.allowedUserId, 'primary');
+    }
+    if (config.userChatIds) {
+      for (const [userId, chatId] of Object.entries(config.userChatIds)) {
+        const normalized = String(chatId).trim();
+        if (normalized.length > 0 && normalized !== '0' && normalized !== 'REPLACE_WITH_OLEG_TELEGRAM_ID') {
+          this.userIdByChatId.set(normalized, userId);
+        }
+      }
+    }
     this.repository = config.repository;
     this.telegramClient = config.telegramClient;
     this.coverLetterAiCompleter = config.coverLetterAiCompleter;
     this.onManualDispatchRequest = config.onManualDispatchRequest;
   }
 
-  private isAuthorizedUser(userId: number | undefined): boolean {
-    if (userId === undefined || this.allowedUserId.length === 0) {
-      return false;
+  private resolveAuthorizedUserId(telegramUserId: number | undefined): string | null {
+    if (telegramUserId === undefined) {
+      return null;
     }
-    return String(userId) === this.allowedUserId;
+    return this.userIdByChatId.get(String(telegramUserId)) ?? null;
+  }
+
+  private isAuthorizedUser(userId: number | undefined): boolean {
+    return this.resolveAuthorizedUserId(userId) !== null;
   }
 
   async handleUpdate(update: TelegramUpdate): Promise<BotHandleResult> {
