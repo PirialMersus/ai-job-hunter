@@ -7,7 +7,7 @@ import {
   normalizeJobUrl
 } from '../core/deduplicator.js';
 import { evaluateVacancyPreFilter } from '../core/preFilter.js';
-import { CORE_CANDIDATE_PROFILE } from '../domain/candidateProfile.js';
+import { CORE_CANDIDATE_PROFILE, USER_PROFILES } from '../domain/candidateProfile.js';
 import type { JobSourceAdapter } from '../domain/interfaces.js';
 import { GeminiProvider } from '../providers/ai/geminiProvider.js';
 import { GroqProvider } from '../providers/ai/groqProvider.js';
@@ -159,32 +159,40 @@ export async function runCollectorPipeline(options: {
           result.jobsDiscovered += rawJobs.length;
 
           const acceptedBatch = [];
+          const activeProfiles = Object.values(USER_PROFILES);
           for (const job of rawJobs) {
-            const decision = evaluateVacancyPreFilter(job, suppressedPatterns);
-            if (!decision.accepted) {
-              continue;
+            for (const profile of activeProfiles) {
+              const decision = evaluateVacancyPreFilter(
+                job,
+                suppressedPatterns,
+                profile.preFilterRules
+              );
+              if (!decision.accepted) {
+                continue;
+              }
+              result.jobsFilteredIn += 1;
+              const canonicalUrl = normalizeJobUrl(job.originalUrl);
+              const dedupeHash = computeJobDedupeHash(job.company, job.title, canonicalUrl);
+              const contentHash = computeJobContentHash({
+                title: job.title,
+                company: job.company,
+                rawDescription: job.rawDescription,
+                location: job.location,
+                salaryTextHint: job.salaryTextHint
+              });
+              const contacts = extractPublicContactsFromVacancy(job.rawDescription, canonicalUrl);
+              acceptedBatch.push({
+                userId: profile.userId,
+                dedupeHash,
+                canonicalUrl,
+                contentHash,
+                job,
+                priority: decision.priority,
+                matchedCategoryLabel: decision.matchedCategoryLabel,
+                prefilterScore: decision.prefilterScore,
+                contacts
+              });
             }
-            result.jobsFilteredIn += 1;
-            const canonicalUrl = normalizeJobUrl(job.originalUrl);
-            const dedupeHash = computeJobDedupeHash(job.company, job.title, canonicalUrl);
-            const contentHash = computeJobContentHash({
-              title: job.title,
-              company: job.company,
-              rawDescription: job.rawDescription,
-              location: job.location,
-              salaryTextHint: job.salaryTextHint
-            });
-            const contacts = extractPublicContactsFromVacancy(job.rawDescription, canonicalUrl);
-            acceptedBatch.push({
-              dedupeHash,
-              canonicalUrl,
-              contentHash,
-              job,
-              priority: decision.priority,
-              matchedCategoryLabel: decision.matchedCategoryLabel,
-              prefilterScore: decision.prefilterScore,
-              contacts
-            });
           }
 
           for (let offset = 0; offset < acceptedBatch.length; offset += 15) {
