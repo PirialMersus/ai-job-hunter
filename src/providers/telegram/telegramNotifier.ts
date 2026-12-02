@@ -46,10 +46,13 @@ export function getKyivDateAndTime(now: Date = new Date()): {
 export async function sendPendingInstantAlerts(
   repository: D1JobRepository,
   telegramClient: TelegramClient,
-  chatId: string | number
+  chatId: string | number,
+  options: { userId?: string; adminCopyChatId?: string } = {}
 ): Promise<InstantAlertsSummary> {
   const settings = await repository.getNotificationSettings();
   const candidates = await repository.getPendingInstantAlertJobs(settings);
+  const userId = options.userId ?? 'primary';
+  const adminCopyChatId = options.adminCopyChatId;
 
   const summary: InstantAlertsSummary = {
     attempted: candidates.length,
@@ -65,6 +68,14 @@ export async function sendPendingInstantAlerts(
       const sentMessages = await telegramClient.sendMessage(chatId, html, {
         replyMarkup: keyboard
       });
+
+      if (adminCopyChatId && String(adminCopyChatId) !== String(chatId)) {
+        await telegramClient
+          .sendMessage(adminCopyChatId, `<b>[Копия для админа — ${userId}]</b>\n\n${html}`, {
+            replyMarkup: keyboard
+          })
+          .catch(() => undefined);
+      }
 
       const lastMessageId =
         sentMessages.length > 0 ? String(sentMessages[sentMessages.length - 1]!.messageId) : null;
@@ -86,7 +97,7 @@ export async function sendDailyDigestIfDue(
   repository: D1JobRepository,
   telegramClient: TelegramClient,
   chatId: string | number,
-  options: { now?: Date; force?: boolean } = {}
+  options: { now?: Date; force?: boolean; userId?: string; adminCopyChatId?: string } = {}
 ): Promise<DailyDigestSummary> {
   const settings = await repository.getNotificationSettings();
   const { dateKey, timeKey } = getKyivDateAndTime(options.now ?? new Date());
