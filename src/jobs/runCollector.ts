@@ -62,7 +62,15 @@ export function buildConfiguredSources(env: NodeJS.ProcessEnv): JobSourceAdapter
     new HimalayasSourceAdapter(),
     new RemotiveSourceAdapter(),
     new RemoteOkSourceAdapter(),
-    new JobicySourceAdapter()
+    new JobicySourceAdapter(),
+    new GreenhouseSourceAdapter({
+      boardToken: 'epicgames',
+      companyDisplayName: 'Epic Games'
+    }),
+    new GreenhouseSourceAdapter({
+      boardToken: 'riotgames',
+      companyDisplayName: 'Riot Games'
+    })
   ];
 
   for (const board of parseBoardList(env.GREENHOUSE_BOARDS)) {
