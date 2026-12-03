@@ -111,10 +111,6 @@ export const OLEG_CANDIDATE_PROFILE: CandidateProfile = Object.freeze({
 export const OLEG_PREFILTER_RULES: ProfilePreFilterRules = Object.freeze({
   hardRejectionPatterns: Object.freeze([
     {
-      pattern: /\b(stylized|cartoon|anime|mobile game|casual game|hypercasual|environment artist|motion design|motion designer|archviz|architectural visualization)\b/i,
-      reason: 'Excluded 3D specialization (Stylized, Mobile, Casual, Environment, Motion Design, or ArchViz)'
-    },
-    {
       pattern: /\b(us citizens? only|u\.s\. citizens? only|security clearance required|top secret clearance|w2 only|no corp-to-corp)\b/i,
       reason: 'Explicit US citizenship, clearance, or W2 restriction'
     },

@@ -46,25 +46,25 @@ describe('Multi-user profile and Oleg 3D Character Artist preFilter', () => {
     assert.equal(decision.priority, 'A');
   });
 
-  it('rejects stylized, mobile, and ArchViz roles for Oleg', () => {
-    const stylized = evaluateVacancyPreFilter(
+  it('rejects US-citizens-only and fluent-English roles for Oleg', () => {
+    const usOnly = evaluateVacancyPreFilter(
       makeJob({
-        title: '3D Character Artist (Stylized)',
-        rawDescription: 'Stylized cartoon characters for mobile game.'
+        title: '3D Character Artist',
+        rawDescription: 'US citizens only. Security clearance required.'
       }),
       [],
       OLEG_PREFILTER_RULES
     );
-    const archviz = evaluateVacancyPreFilter(
+    const fluent = evaluateVacancyPreFilter(
       makeJob({
-        title: '3D ArchViz Artist',
-        rawDescription: 'Architectural visualization in 3ds Max and Corona.'
+        title: '3D Character Artist',
+        rawDescription: 'Fluent English is mandatory for this role.'
       }),
       [],
       OLEG_PREFILTER_RULES
     );
 
-    assert.equal(stylized.accepted, false);
-    assert.equal(archviz.accepted, false);
+    assert.equal(usOnly.accepted, false);
+    assert.equal(fluent.accepted, false);
   });
 });
