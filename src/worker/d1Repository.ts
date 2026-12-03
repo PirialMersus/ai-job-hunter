@@ -860,24 +860,26 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
   async getVacanciesPage(
     filter: VacancyFilter = 'all',
     page = 1,
-    pageSize = 5
+    pageSize = 5,
+    userId = 'primary'
   ): Promise<PaginatedVacanciesResult> {
     let whereCondition: string;
 
     if (filter === 'saved') {
-      whereCondition = `WHERE ai_analysis_json IS NOT NULL AND (status = 'saved' OR id IN (SELECT job_id FROM job_feedback WHERE action = 'save'))`;
+      whereCondition = `WHERE user_id = ? AND ai_analysis_json IS NOT NULL AND (status = 'saved' OR id IN (SELECT job_id FROM job_feedback WHERE action = 'save'))`;
     } else if (filter === 'new') {
-      whereCondition = `WHERE ai_analysis_json IS NOT NULL AND status != 'dismissed' AND id NOT IN (SELECT job_id FROM job_feedback)`;
+      whereCondition = `WHERE user_id = ? AND ai_analysis_json IS NOT NULL AND status != 'dismissed' AND id NOT IN (SELECT job_id FROM job_feedback)`;
     } else if (filter === 'strong_match') {
-      whereCondition = `WHERE ai_analysis_json IS NOT NULL AND status != 'dismissed' AND json_extract(ai_analysis_json, '$.overallRecommendation') = 'strong_match'`;
+      whereCondition = `WHERE user_id = ? AND ai_analysis_json IS NOT NULL AND status != 'dismissed' AND json_extract(ai_analysis_json, '$.overallRecommendation') = 'strong_match'`;
     } else if (filter === 'worth_applying') {
-      whereCondition = `WHERE ai_analysis_json IS NOT NULL AND status != 'dismissed' AND json_extract(ai_analysis_json, '$.overallRecommendation') = 'worth_applying'`;
+      whereCondition = `WHERE user_id = ? AND ai_analysis_json IS NOT NULL AND status != 'dismissed' AND json_extract(ai_analysis_json, '$.overallRecommendation') = 'worth_applying'`;
     } else {
-      whereCondition = `WHERE ai_analysis_json IS NOT NULL AND status != 'dismissed'`;
+      whereCondition = `WHERE user_id = ? AND ai_analysis_json IS NOT NULL AND status != 'dismissed'`;
     }
 
     const countRow = await this.database
       .prepare(`SELECT COUNT(*) as total FROM jobs ${whereCondition}`)
+      .bind(userId)
       .first<{ total: number }>();
 
     const totalCount = countRow?.total ?? 0;
@@ -896,7 +898,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
          ORDER BY ${orderByClause}
          LIMIT ? OFFSET ?`
       )
-      .bind(pageSize, offset)
+      .bind(userId, pageSize, offset)
       .all<{
         id: string;
         title: string;

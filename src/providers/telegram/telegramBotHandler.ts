@@ -175,7 +175,8 @@ export class TelegramBotHandler {
         await this.notifyAdminAboutVisitor(senderId, chatId, rawText, true);
       }
 
-      return await this.handleCommand(chatId, command);
+      const userId = this.resolveAuthorizedUserId(senderId) ?? 'primary';
+      return await this.handleCommand(chatId, command, userId);
     }
 
     if (update.callback_query) {
@@ -188,7 +189,8 @@ export class TelegramBotHandler {
         return { handled: true, authorized: false, action: 'rejected_unauthorized_callback' };
       }
 
-      return await this.handleCallbackQuery(update.callback_query);
+      const userId = this.resolveAuthorizedUserId(senderId) ?? 'primary';
+      return await this.handleCallbackQuery(update.callback_query, userId);
     }
 
     return { handled: false, authorized: true, action: 'ignored_empty_update' };
@@ -198,7 +200,11 @@ export class TelegramBotHandler {
     return await this.telegramClient.setMyCommands(DEFAULT_BOT_COMMANDS);
   }
 
-  private async handleCommand(chatId: number, command: string): Promise<BotHandleResult> {
+  private async handleCommand(
+    chatId: number,
+    command: string,
+    userId = 'primary'
+  ): Promise<BotHandleResult> {
     const mainKeyboard = buildMainReplyKeyboard();
 
     if (command === '/start') {
@@ -236,12 +242,12 @@ export class TelegramBotHandler {
     }
 
     if (command === '/recent' || command === '/jobs') {
-      await this.sendVacanciesListPage(chatId, 'all', 1);
+      await this.sendVacanciesListPage(chatId, 'all', 1, userId);
       return { handled: true, authorized: true, action: 'command_recent' };
     }
 
     if (command === '/saved' || command === '/favorites') {
-      await this.sendVacanciesListPage(chatId, 'saved', 1);
+      await this.sendVacanciesListPage(chatId, 'saved', 1, userId);
       return { handled: true, authorized: true, action: 'command_saved' };
     }
 
@@ -307,9 +313,10 @@ export class TelegramBotHandler {
   private async sendVacanciesListPage(
     chatId: number,
     filter: VacancyFilter,
-    page: number
+    page: number,
+    userId = 'primary'
   ): Promise<void> {
-    const result = await this.repository.getVacanciesPage(filter, page, 5);
+    const result = await this.repository.getVacanciesPage(filter, page, 5, userId);
     const html = formatVacancyListHtml(
       result.items,
       result.totalCount,
@@ -330,9 +337,10 @@ export class TelegramBotHandler {
     chatId: number,
     messageId: number | undefined,
     filter: VacancyFilter,
-    page: number
+    page: number,
+    userId = 'primary'
   ): Promise<void> {
-    const result = await this.repository.getVacanciesPage(filter, page, 5);
+    const result = await this.repository.getVacanciesPage(filter, page, 5, userId);
     const html = formatVacancyListHtml(
       result.items,
       result.totalCount,
@@ -395,7 +403,8 @@ export class TelegramBotHandler {
   }
 
   private async handleCallbackQuery(
-    query: NonNullable<TelegramUpdate['callback_query']>
+    query: NonNullable<TelegramUpdate['callback_query']>,
+    userId = 'primary'
   ): Promise<BotHandleResult> {
     const data = query.data ?? '';
     const chatId = query.message?.chat.id;
@@ -410,7 +419,7 @@ export class TelegramBotHandler {
       const filterRaw = data.slice('v:flt:'.length) as VacancyFilter;
       await this.telegramClient.answerCallbackQuery(query.id);
       if (chatId !== undefined) {
-        await this.editOrSendVacanciesListPage(chatId, messageId, filterRaw, 1);
+        await this.editOrSendVacanciesListPage(chatId, messageId, filterRaw, 1, userId);
       }
       return { handled: true, authorized: true, action: `filter_${filterRaw}` };
     }
@@ -421,7 +430,7 @@ export class TelegramBotHandler {
       const page = Math.max(1, Number.parseInt(pageRaw ?? '1', 10) || 1);
       await this.telegramClient.answerCallbackQuery(query.id);
       if (chatId !== undefined) {
-        await this.editOrSendVacanciesListPage(chatId, messageId, filter, page);
+        await this.editOrSendVacanciesListPage(chatId, messageId, filter, page, userId);
       }
       return { handled: true, authorized: true, action: `page_${filter}_${page}` };
     }
