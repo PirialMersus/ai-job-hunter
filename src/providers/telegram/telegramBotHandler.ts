@@ -90,7 +90,8 @@ export const DEFAULT_BOT_COMMANDS: readonly BotCommand[] = [
   { command: 'search', description: 'Запустить поиск' },
   { command: 'last', description: 'Последний поиск' },
   { command: 'stats', description: 'Статистика' },
-  { command: 'status', description: 'Состояние системы' }
+  { command: 'status', description: 'Состояние системы' },
+  { command: 'switch', description: 'Переключить профиль (админ)' }
 ];
 
 export class TelegramBotHandler {
@@ -175,7 +176,13 @@ export class TelegramBotHandler {
         await this.notifyAdminAboutVisitor(senderId, chatId, rawText, true);
       }
 
-      const userId = this.resolveAuthorizedUserId(senderId) ?? 'primary';
+      let userId = this.resolveAuthorizedUserId(senderId) ?? 'primary';
+      if (String(senderId) === this.allowedUserId) {
+        const activeAdminProfile = await this.repository.getSetting('admin_active_profile');
+        if (activeAdminProfile === 'oleg' || activeAdminProfile === 'primary') {
+          userId = activeAdminProfile;
+        }
+      }
       return await this.handleCommand(chatId, command, userId);
     }
 
@@ -189,7 +196,13 @@ export class TelegramBotHandler {
         return { handled: true, authorized: false, action: 'rejected_unauthorized_callback' };
       }
 
-      const userId = this.resolveAuthorizedUserId(senderId) ?? 'primary';
+      let userId = this.resolveAuthorizedUserId(senderId) ?? 'primary';
+      if (String(senderId) === this.allowedUserId) {
+        const activeAdminProfile = await this.repository.getSetting('admin_active_profile');
+        if (activeAdminProfile === 'oleg' || activeAdminProfile === 'primary') {
+          userId = activeAdminProfile;
+        }
+      }
       return await this.handleCallbackQuery(update.callback_query, userId);
     }
 
@@ -239,6 +252,19 @@ export class TelegramBotHandler {
         { replyMarkup: mainKeyboard }
       );
       return { handled: true, authorized: true, action: 'command_help' };
+    }
+
+    if (command === '/switch' && String(chatId) === this.allowedUserId) {
+      const current = (await this.repository.getSetting('admin_active_profile')) ?? 'primary';
+      const next = current === 'oleg' ? 'primary' : 'oleg';
+      await this.repository.setSetting('admin_active_profile', next);
+      const label = next === 'oleg' ? 'oleg (Oleg Monastyrny)' : 'primary (Админ)';
+      await this.telegramClient.sendMessage(
+        chatId,
+        `✅ Активный профиль переключён на: <b>${label}</b>`,
+        { parseMode: 'HTML', replyMarkup: mainKeyboard }
+      );
+      return { handled: true, authorized: true, action: 'switch_profile' };
     }
 
     if (command === '/oleg' && String(chatId) === this.allowedUserId) {

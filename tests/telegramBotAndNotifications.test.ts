@@ -397,7 +397,7 @@ describe('Telegram bot handler, authorization, feedback, and cover letter drafts
 
     const registerResult = await bot.registerBotCommands();
     assert.equal(registerResult, true);
-    assert.equal(DEFAULT_BOT_COMMANDS.length, 8);
+    assert.equal(DEFAULT_BOT_COMMANDS.length, 9);
     assert.deepEqual(DEFAULT_BOT_COMMANDS, [
       { command: 'start', description: 'Запустить бота' },
       { command: 'help', description: 'Помощь' },
@@ -406,7 +406,8 @@ describe('Telegram bot handler, authorization, feedback, and cover letter drafts
       { command: 'search', description: 'Запустить поиск' },
       { command: 'last', description: 'Последний поиск' },
       { command: 'stats', description: 'Статистика' },
-      { command: 'status', description: 'Состояние системы' }
+      { command: 'status', description: 'Состояние системы' },
+      { command: 'switch', description: 'Переключить профиль (админ)' }
     ]);
 
     const setCommandsCall = calls.find((c) => c.method === 'setMyCommands');
