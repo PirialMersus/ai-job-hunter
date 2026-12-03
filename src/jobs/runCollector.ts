@@ -70,6 +70,22 @@ export function buildConfiguredSources(env: NodeJS.ProcessEnv): JobSourceAdapter
     new GreenhouseSourceAdapter({
       boardToken: 'riotgames',
       companyDisplayName: 'Riot Games'
+    }),
+    new GreenhouseSourceAdapter({
+      boardToken: 'remedy',
+      companyDisplayName: 'Remedy Entertainment'
+    }),
+    new GreenhouseSourceAdapter({
+      boardToken: 'naughtydog',
+      companyDisplayName: 'Naughty Dog'
+    }),
+    new GreenhouseSourceAdapter({
+      boardToken: 'bungie',
+      companyDisplayName: 'Bungie'
+    }),
+    new LeverSourceAdapter({
+      companySlug: 'crytek',
+      companyDisplayName: 'Crytek'
     })
   ];
 
