@@ -254,6 +254,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
   }
 
   async upsertJobFromDiscovery(params: {
+    userId?: string;
     dedupeHash: string;
     canonicalUrl: string;
     contentHash: string;
@@ -263,9 +264,10 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
     prefilterScore: number;
     contacts: PublicContacts;
   }): Promise<UpsertDiscoveredJobResult> {
+    const userId = params.userId ?? 'primary';
     const existingRow = await this.database
-      .prepare(`SELECT id, content_hash, status FROM jobs WHERE dedupe_hash = ? LIMIT 1`)
-      .bind(params.dedupeHash)
+      .prepare(`SELECT id, content_hash, status FROM jobs WHERE dedupe_hash = ? AND user_id = ? LIMIT 1`)
+      .bind(params.dedupeHash, userId)
       .first<{ id: string; content_hash: string; status: JobStatus }>();
 
     if (existingRow) {
