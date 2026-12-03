@@ -241,6 +241,11 @@ export class TelegramBotHandler {
       return { handled: true, authorized: true, action: 'command_help' };
     }
 
+    if (command === '/oleg' && String(chatId) === this.allowedUserId) {
+      await this.sendVacanciesListPage(chatId, 'all', 1, 'oleg');
+      return { handled: true, authorized: true, action: 'oleg_vacancies' };
+    }
+
     if (command === '/recent' || command === '/jobs') {
       await this.sendVacanciesListPage(chatId, 'all', 1, userId);
       return { handled: true, authorized: true, action: 'command_recent' };

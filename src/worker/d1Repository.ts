@@ -323,6 +323,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
     const newJobId = globalThis.crypto.randomUUID();
     await this.insertQueuedJob({
       id: newJobId,
+      userId,
       dedupeHash: params.dedupeHash,
       canonicalUrl: params.canonicalUrl,
       contentHash: params.contentHash,

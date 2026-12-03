@@ -319,7 +319,16 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
                 fetchFn
               });
               const summaryHtml = formatSearchSummaryHtml(finishedRun);
-              await telegramClient.sendMessage(env.TELEGRAM_ALLOWED_USER_ID, summaryHtml);
+              const perUserRows = await env.DB.prepare(
+                `SELECT user_id, COUNT(*) as cnt FROM jobs GROUP BY user_id`
+              ).all<{ user_id: string; cnt: number }>();
+              const breakdown = (perUserRows.results ?? [])
+                .map((row) => `• ${row.user_id}: ${row.cnt}`)
+                .join('\n');
+              const fullSummary = breakdown
+                ? `${summaryHtml}\n\n<b>По профилям в БД:</b>\n${breakdown}`
+                : summaryHtml;
+              await telegramClient.sendMessage(env.TELEGRAM_ALLOWED_USER_ID, fullSummary);
             } catch {
             }
           }
