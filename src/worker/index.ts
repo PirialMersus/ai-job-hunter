@@ -311,7 +311,7 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
           if (
             finishedRun &&
             env.TELEGRAM_ALLOWED_USER_ID &&
-            (finishedRun.status === 'failed' || parsed.data.lockKey !== 'queue_processor')
+            (finishedRun.status === 'failed' || finishedRun.sourcesCount > 0)
           ) {
             try {
               const telegramClient = new TelegramClient({
