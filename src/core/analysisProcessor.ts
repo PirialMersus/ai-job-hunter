@@ -1,4 +1,4 @@
-import { CORE_CANDIDATE_PROFILE } from '../domain/candidateProfile.js';
+import { getUserProfileConfig } from '../domain/candidateProfile.js';
 import type { D1JobRepository } from '../worker/d1Repository.js';
 import { AiRouter, AllAiProvidersUnavailableError } from './aiRouter.js';
 
@@ -80,7 +80,7 @@ export async function processAnalysisQueueBatch(
         canonicalUrl: job.canonicalUrl,
         priority: job.categoryPriority,
         matchedCategoryLabel: job.matchedCategoryLabel,
-        candidateProfile: CORE_CANDIDATE_PROFILE,
+        candidateProfile: getUserProfileConfig(job.userId).candidateProfile,
         recentFeedbackSummary
       });
 

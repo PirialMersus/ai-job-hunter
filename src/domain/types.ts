@@ -150,6 +150,7 @@ export interface PublicContacts {
 
 export interface StoredJobRecord {
   id: string;
+  userId?: string;
   dedupeHash: string;
   sourceId: string;
   externalId: string | null;

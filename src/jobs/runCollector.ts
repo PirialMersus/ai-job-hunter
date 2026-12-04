@@ -7,7 +7,7 @@ import {
   normalizeJobUrl
 } from '../core/deduplicator.js';
 import { evaluateVacancyPreFilter } from '../core/preFilter.js';
-import { CORE_CANDIDATE_PROFILE, USER_PROFILES } from '../domain/candidateProfile.js';
+import { getUserProfileConfig, USER_PROFILES } from '../domain/candidateProfile.js';
 import type { JobSourceAdapter } from '../domain/interfaces.js';
 import { GeminiProvider } from '../providers/ai/geminiProvider.js';
 import { GroqProvider } from '../providers/ai/groqProvider.js';
@@ -316,7 +316,7 @@ export async function runCollectorPipeline(options: {
           canonicalUrl: job.canonicalUrl,
           priority: job.categoryPriority,
           matchedCategoryLabel: job.matchedCategoryLabel,
-          candidateProfile: CORE_CANDIDATE_PROFILE,
+          candidateProfile: getUserProfileConfig(job.userId).candidateProfile,
           recentFeedbackSummary: feedbackSummary
         });
 

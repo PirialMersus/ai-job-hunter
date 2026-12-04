@@ -155,7 +155,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
   async getJobById(jobId: string): Promise<StoredJobRecord | null> {
     const row = await this.database
       .prepare(
-        `SELECT id, dedupe_hash, source_id, external_id, original_url, canonical_url,
+        `SELECT id, user_id, dedupe_hash, source_id, external_id, original_url, canonical_url,
                 title, company, raw_description, content_hash, category_priority,
                 matched_category_label, prefilter_score, location, work_format,
                 employment_type, status, discovered_at
@@ -164,6 +164,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
       .bind(jobId)
       .first<{
         id: string;
+        user_id: string;
         dedupe_hash: string;
         source_id: string;
         external_id: string | null;
@@ -189,6 +190,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
 
     return {
       id: row.id,
+      userId: row.user_id,
       dedupeHash: row.dedupe_hash,
       sourceId: row.source_id,
       externalId: row.external_id,
