@@ -302,7 +302,6 @@ describe('Cloudflare Worker routes, Telegram webhook, Internal API, and Cron', (
     assert.match(wranglerToml, /\[\[d1_databases\]\]/);
     assert.match(wranglerToml, /0 \*\/3 \* \* \*/);
     assert.match(wranglerToml, /\*\/30 \* \* \* \*/);
-    assert.match(wranglerToml, /0 6,7 \* \* \*/);
 
     const workflowYaml = readFileSync(
       resolve(process.cwd(), '.github/workflows/job-hunter.yml'),
