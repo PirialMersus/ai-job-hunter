@@ -114,6 +114,33 @@ const ODESA_LOCATION_PATTERN = /(?<![\p{L}\p{N}])(odesa|odessa|одеса|оде
 const UKRAINE_OR_GLOBAL_REMOTE_PATTERN = /(?<![\p{L}\p{N}])(ukraine|україна|україні|украина|украине|worldwide|global|anywhere|emea|europe)(?![\p{L}\p{N}])/iu;
 const REMOTE_WORD_PATTERN = /(?<![\p{L}\p{N}])(remote|віддалено|удаленно|удалённо)(?![\p{L}\p{N}])/iu;
 const UNKNOWN_LOCATION_PATTERN = /^(unknown|unspecified|n\/a|none|\s*)$/i;
+const DISALLOWED_LOCATION_PATTERN = /\b(united states|u\.s\.a?\.?|usa|us|canada|united kingdom|uk|australia|new zealand|north america|latam|latin america|apac|india|germany|france|spain|italy|netherlands|poland|brazil|mexico|singapore|japan)\b/i;
+const EXPLICIT_FOREIGN_ONLY_PATTERN = /\b(united states only|u\.s\. only|us only|usa only|us-based only|canada only|uk only|north america only|must be located in (the )?(us|u\.s\.|usa|united states|canada|uk)|must reside in (the )?(us|u\.s\.|usa|united states|canada|uk))\b/i;
+
+function getDisallowedGeoReason(job: RawDiscoveredJob): string | null {
+  const location = job.location.trim();
+  const combinedText = `${job.title} ${location} ${job.rawDescription}`;
+  const hasAllowedGeoInLocation =
+    UKRAINE_OR_GLOBAL_REMOTE_PATTERN.test(location) || ODESA_LOCATION_PATTERN.test(location);
+  const hasAllowedGeoAnywhere =
+    hasAllowedGeoInLocation || UKRAINE_OR_GLOBAL_REMOTE_PATTERN.test(combinedText);
+  const isOfficeOrHybrid = job.workFormatHint === 'office' || job.workFormatHint === 'hybrid';
+
+  if (!hasAllowedGeoInLocation && EXPLICIT_FOREIGN_ONLY_PATTERN.test(combinedText)) {
+    return 'Explicitly restricted to another country/region';
+  }
+
+  if (
+    !isOfficeOrHybrid &&
+    !hasAllowedGeoAnywhere &&
+    !UNKNOWN_LOCATION_PATTERN.test(location) &&
+    DISALLOWED_LOCATION_PATTERN.test(location)
+  ) {
+    return `Restricted to location: ${location}`;
+  }
+
+  return null;
+}
 
 function isMatchedBySuppressedPatterns(
   job: RawDiscoveredJob,
@@ -233,6 +260,20 @@ export function evaluateVacancyPreFilter(
         rejectionReason: rule.reason
       };
     }
+  }
+
+  const disallowedGeoReason = getDisallowedGeoReason(job);
+  if (disallowedGeoReason !== null) {
+    return {
+      accepted: false,
+      priority: 'C',
+      priorityRank: 3,
+      matchedCategoryLabel: 'Rejected',
+      prefilterScore: 0,
+      matchReasons: [],
+      locationRestrictionNote: null,
+      rejectionReason: disallowedGeoReason
+    };
   }
 
   let matchedRule: CategoryMatcherRule | null = null;
