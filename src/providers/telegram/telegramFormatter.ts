@@ -297,7 +297,7 @@ export function formatLastRunHtml(run: TaskRunRecord | null): string {
   return lines.join('\n');
 }
 
-export function formatSearchSummaryHtml(run: TaskRunRecord): string {
+export function formatSearchSummaryHtml(run: TaskRunRecord, jobsPruned = 0): string {
   const isAiQuotaPaused =
     run.status === 'partial' &&
     Boolean(
@@ -329,6 +329,7 @@ export function formatSearchSummaryHtml(run: TaskRunRecord): string {
     `• Найдено вакансий: <b>${run.jobsDiscovered}</b>`,
     `• Прошли фильтрацию: <b>${run.jobsFilteredIn}</b>`,
     `• Новых вакансий: <b>${run.jobsQueued}</b>`,
+    `• Удалено устаревших: <b>${jobsPruned}</b>`,
     `• Проанализировано ИИ: <b>${run.jobsAnalyzed}</b>`,
     `• Отправлено уведомлений: <b>${run.notificationsSent}</b>`,
     `• Количество ошибок: <b>${run.errorsCount}</b>`

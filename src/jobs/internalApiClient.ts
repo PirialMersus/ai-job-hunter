@@ -110,6 +110,7 @@ export class WorkerInternalApiClient {
     notificationsSent: number;
     sourcesCount?: number;
     jobsFilteredIn?: number;
+    jobsPruned?: number;
     errorsCount?: number;
     errorSummary: string | null;
   }): Promise<void> {

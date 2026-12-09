@@ -28,6 +28,7 @@ export interface CollectorRunnerResult {
   jobsDiscovered: number;
   jobsIngestedNew: number;
   jobsUpdated: number;
+  jobsPruned: number;
   jobsAnalyzed: number;
   notificationsSent: number;
   stoppedDueToQuotaExhaustion: boolean;
@@ -139,6 +140,7 @@ export async function runCollectorPipeline(options: {
       jobsDiscovered: 0,
       jobsIngestedNew: 0,
       jobsUpdated: 0,
+      jobsPruned: 0,
       jobsAnalyzed: 0,
       notificationsSent: 0,
       stoppedDueToQuotaExhaustion: false,
@@ -154,6 +156,7 @@ export async function runCollectorPipeline(options: {
     jobsDiscovered: 0,
     jobsIngestedNew: 0,
     jobsUpdated: 0,
+    jobsPruned: 0,
     jobsAnalyzed: 0,
     notificationsSent: 0,
     stoppedDueToQuotaExhaustion: false,
@@ -231,7 +234,8 @@ export async function runCollectorPipeline(options: {
               .map((item) => item.externalId)
               .filter((id): id is string => typeof id === 'string' && id.length > 0);
             if (activeExternalIds.length > 0) {
-              await apiClient.pruneSourceJobs(source.sourceId, activeExternalIds);
+              const pruneRes = await apiClient.pruneSourceJobs(source.sourceId, activeExternalIds);
+              result.jobsPruned += pruneRes.deleted;
             }
           }
 
@@ -405,6 +409,7 @@ export async function runCollectorPipeline(options: {
       notificationsSent: result.notificationsSent,
       sourcesCount: result.sourcesProcessed,
       jobsFilteredIn: result.jobsFilteredIn,
+      jobsPruned: result.jobsPruned,
       errorsCount: result.errorsCount,
       errorSummary: errorsSummary.length > 0 ? errorsSummary.join(' | ').slice(0, 1000) : null
     });

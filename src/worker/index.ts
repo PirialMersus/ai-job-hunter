@@ -283,6 +283,7 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
             notificationsSent: number;
             sourcesCount?: number;
             jobsFilteredIn?: number;
+            jobsPruned?: number;
             errorsCount?: number;
             errorSummary: string | null;
           }>(request, MAX_INTERNAL_BODY_BYTES);
@@ -318,7 +319,7 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
                 botToken: env.TELEGRAM_BOT_TOKEN,
                 fetchFn
               });
-              const summaryHtml = formatSearchSummaryHtml(finishedRun);
+              const summaryHtml = formatSearchSummaryHtml(finishedRun, parsed.data.jobsPruned ?? 0);
               const perUserRows = await env.DB.prepare(
                 `SELECT user_id, COUNT(*) as cnt FROM jobs GROUP BY user_id`
               ).all<{ user_id: string; cnt: number }>();
