@@ -340,6 +340,42 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
     return { jobId: newJobId, isNew: true, requeuedForAnalysis: false };
   }
 
+  async pruneMissingJobsForSource(sourceId: string, activeExternalIds: string[]): Promise<number> {
+    if (activeExternalIds.length === 0) {
+      return 0;
+    }
+
+    const activeSet = new Set(activeExternalIds);
+    const rows = await this.database
+      .prepare(
+        `SELECT id, external_id FROM jobs
+         WHERE source_id = ? AND status NOT IN ('saved', 'applied')`
+      )
+      .bind(sourceId)
+      .all<{ id: string; external_id: string }>();
+
+    const idsToDelete = (rows.results ?? [])
+      .filter((row) => !activeSet.has(row.external_id))
+      .map((row) => row.id);
+
+    if (idsToDelete.length === 0) {
+      return 0;
+    }
+
+    let deletedCount = 0;
+    for (let offset = 0; offset < idsToDelete.length; offset += 50) {
+      const chunk = idsToDelete.slice(offset, offset + 50);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const res = await this.database
+        .prepare(`DELETE FROM jobs WHERE id IN (${placeholders})`)
+        .bind(...chunk)
+        .run();
+      deletedCount += res.meta?.changes ?? chunk.length;
+    }
+
+    return deletedCount;
+  }
+
   async enqueueJob(
     jobId: string,
     priority: JobPriority,

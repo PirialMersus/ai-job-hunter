@@ -226,6 +226,15 @@ export async function runCollectorPipeline(options: {
             result.jobsUpdated += ingestRes.updated;
           }
 
+          if (rawJobs.length > 0) {
+            const activeExternalIds = rawJobs
+              .map((item) => item.externalId)
+              .filter((id): id is string => typeof id === 'string' && id.length > 0);
+            if (activeExternalIds.length > 0) {
+              await apiClient.pruneSourceJobs(source.sourceId, activeExternalIds);
+            }
+          }
+
           await apiClient.reportSourceStatus({
             id: source.sourceId,
             name: source.sourceName,

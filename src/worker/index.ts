@@ -424,6 +424,28 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
           return jsonResponse({ ok: true, inserted, updated }, 200);
         }
 
+        if (method === 'POST' && path === '/internal/jobs/prune-source') {
+          const parsed = await readLimitedJsonBody<{
+            sourceId: string;
+            activeExternalIds: string[];
+          }>(request, MAX_INTERNAL_BODY_BYTES);
+          if (!parsed.ok) {
+            return parsed.response;
+          }
+          if (
+            typeof parsed.data.sourceId !== 'string' ||
+            parsed.data.sourceId.trim().length === 0 ||
+            !Array.isArray(parsed.data.activeExternalIds)
+          ) {
+            return jsonResponse({ error: 'sourceId and activeExternalIds are required' }, 400);
+          }
+          const deleted = await repository.pruneMissingJobsForSource(
+            parsed.data.sourceId.trim(),
+            parsed.data.activeExternalIds
+          );
+          return jsonResponse({ ok: true, deleted }, 200);
+        }
+
         if (method === 'POST' && path === '/internal/queue/claim') {
           const parsed = await readLimitedJsonBody<{ limit?: number; staleMinutes?: number }>(
             request,

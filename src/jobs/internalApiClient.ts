@@ -116,6 +116,16 @@ export class WorkerInternalApiClient {
     await this.requestJson('POST', '/internal/runs/finish', params);
   }
 
+  async pruneSourceJobs(
+    sourceId: string,
+    activeExternalIds: string[]
+  ): Promise<{ deleted: number }> {
+    return this.requestJson<{ deleted: number }>('POST', '/internal/jobs/prune-source', {
+      sourceId,
+      activeExternalIds
+    });
+  }
+
   async getSuppressedPatterns(): Promise<SuppressedPattern[]> {
     const res = await this.requestJson<{ patterns: SuppressedPattern[] }>(
       'GET',
