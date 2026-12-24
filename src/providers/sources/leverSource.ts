@@ -93,7 +93,7 @@ export class LeverSourceAdapter implements JobSourceAdapter {
         company: this.companyDisplayName,
         rawDescription,
         location,
-        workFormatHint: mapLeverWorkFormat(item.workplaceType, location),
+        workFormatHint: mapLeverWorkFormat(item.workplaceType, item.categories?.location ?? ''),
         employmentTypeHint: mapLeverCommitment(item.categories?.commitment),
         salaryTextHint: null,
         publishedAt:

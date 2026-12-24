@@ -1,3 +1,4 @@
+import { errorMessage } from '../utils/request.js';
 import type { AiAnalysisInput } from '../domain/interfaces.js';
 import type {
   CriticalSkillGap,
@@ -234,7 +235,7 @@ export function parseAndValidateAiAnalysis(
         const repairedText = attemptRepairTruncatedJson(withoutTrailingCommas);
         parsed = JSON.parse(repairedText);
       } catch {
-        const message = initialError instanceof Error ? initialError.message : String(initialError);
+        const message = errorMessage(initialError);
         throw new AiResponseValidationError(`Malformed JSON from ${providerName}: ${message}`);
       }
     }

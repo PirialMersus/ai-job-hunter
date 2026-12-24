@@ -1,3 +1,4 @@
+import { withRequestDeadline } from '../../utils/request.js';
 import { parseAndValidateAiAnalysis, AiResponseValidationError } from '../../core/aiAnalysisValidator.js';
 import { buildJobAnalysisSystemPrompt, buildJobAnalysisUserPrompt } from '../../core/aiPromptBuilder.js';
 import type { AiAnalysisInput, AiAnalysisProvider } from '../../domain/interfaces.js';
@@ -69,93 +70,90 @@ export class OpenRouterProvider implements AiAnalysisProvider {
     }
 
     const endpoint = 'https://openrouter.ai/api/v1/chat/completions';
-    const abortController = new AbortController();
-    const timeoutHandle = setTimeout(() => abortController.abort(), this.timeoutMs);
+    return withRequestDeadline(this.timeoutMs, async signal => {
+      try {
+        const response = await this.fetchFn(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.apiKey}`,
+            'X-Title': 'ai-job-hunter'
+          },
+          body: JSON.stringify({
+            model: this.modelName,
+            temperature: 0.1,
+            messages: [
+              { role: 'system', content: buildJobAnalysisSystemPrompt() },
+              { role: 'user', content: buildJobAnalysisUserPrompt(input) }
+            ]
+          }),
+          signal: signal
+        });
 
-    try {
-      const response = await this.fetchFn(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.apiKey}`,
-          'X-Title': 'ai-job-hunter'
-        },
-        body: JSON.stringify({
-          model: this.modelName,
-          temperature: 0.1,
-          messages: [
-            { role: 'system', content: buildJobAnalysisSystemPrompt() },
-            { role: 'user', content: buildJobAnalysisUserPrompt(input) }
-          ]
-        }),
-        signal: abortController.signal
-      });
+        if (!response.ok) {
+          const errorText = await response.text().catch(() => '');
+          throw classifyHttpStatusToAiError(
+            this.providerName,
+            response.status,
+            errorText,
+            response.headers
+          );
+        }
 
-      if (!response.ok) {
-        const errorText = await response.text().catch(() => '');
-        throw classifyHttpStatusToAiError(
-          this.providerName,
-          response.status,
-          errorText,
-          response.headers
-        );
-      }
+        const payload = (await response.json()) as OpenRouterResponse;
+        if (payload.model && payload.model.trim().length > 0) {
+          this.lastResolvedModel = payload.model.trim();
+        }
+        const contentText = payload.choices?.[0]?.message?.content;
+        const reasoningText = payload.choices?.[0]?.message?.reasoning;
+        const rawText =
+          contentText && contentText.trim().length > 0
+            ? contentText
+            : reasoningText && reasoningText.trim().includes('{')
+              ? reasoningText
+              : null;
+        if (!rawText || rawText.trim().length === 0) {
+          throw new AiProviderError({
+            providerName: this.providerName,
+            kind: 'invalid_response',
+            message: 'OpenRouter returned an empty completion choice',
+            retryableOnSameProvider: true,
+            fallbackToNextProvider: true
+          });
+        }
 
-      const payload = (await response.json()) as OpenRouterResponse;
-      if (payload.model && payload.model.trim().length > 0) {
-        this.lastResolvedModel = payload.model.trim();
-      }
-      const contentText = payload.choices?.[0]?.message?.content;
-      const reasoningText = payload.choices?.[0]?.message?.reasoning;
-      const rawText =
-        contentText && contentText.trim().length > 0
-          ? contentText
-          : reasoningText && reasoningText.trim().includes('{')
-            ? reasoningText
-            : null;
-      if (!rawText || rawText.trim().length === 0) {
+        return parseAndValidateAiAnalysis(rawText, input, `${this.providerName}:${this.modelName}`);
+      } catch (error) {
+        if (error instanceof AiProviderError) {
+          throw error;
+        }
+        if (error instanceof AiResponseValidationError) {
+          throw new AiProviderError({
+            providerName: this.providerName,
+            kind: 'invalid_response',
+            message: error.message,
+            retryableOnSameProvider: true,
+            fallbackToNextProvider: true
+          });
+        }
+        if (error instanceof Error && error.name === 'AbortError') {
+          throw new AiProviderError({
+            providerName: this.providerName,
+            kind: 'timeout',
+            message: `OpenRouter request timed out after ${this.timeoutMs}ms`,
+            retryableOnSameProvider: true,
+            fallbackToNextProvider: true
+          });
+        }
+        const message = error instanceof Error ? error.message : String(error);
         throw new AiProviderError({
           providerName: this.providerName,
-          kind: 'invalid_response',
-          message: 'OpenRouter returned an empty completion choice',
+          kind: 'http_error',
+          message: `OpenRouter request failed: ${message}`,
           retryableOnSameProvider: true,
           fallbackToNextProvider: true
         });
       }
-
-      return parseAndValidateAiAnalysis(rawText, input, `${this.providerName}:${this.modelName}`);
-    } catch (error) {
-      if (error instanceof AiProviderError) {
-        throw error;
-      }
-      if (error instanceof AiResponseValidationError) {
-        throw new AiProviderError({
-          providerName: this.providerName,
-          kind: 'invalid_response',
-          message: error.message,
-          retryableOnSameProvider: true,
-          fallbackToNextProvider: true
-        });
-      }
-      if (error instanceof Error && error.name === 'AbortError') {
-        throw new AiProviderError({
-          providerName: this.providerName,
-          kind: 'timeout',
-          message: `OpenRouter request timed out after ${this.timeoutMs}ms`,
-          retryableOnSameProvider: true,
-          fallbackToNextProvider: true
-        });
-      }
-      const message = error instanceof Error ? error.message : String(error);
-      throw new AiProviderError({
-        providerName: this.providerName,
-        kind: 'http_error',
-        message: `OpenRouter request failed: ${message}`,
-        retryableOnSameProvider: true,
-        fallbackToNextProvider: true
-      });
-    } finally {
-      clearTimeout(timeoutHandle);
-    }
+    });
   }
 }

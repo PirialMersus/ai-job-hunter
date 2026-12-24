@@ -56,6 +56,8 @@ export interface UpsertDiscoveredJobResult {
   requeuedForAnalysis: boolean;
 }
 
+const metric = (value?: number | null): number => value ?? 0;
+
 function toPriorityRank(priority: JobPriority): PriorityRank {
   if (priority === 'A') {
     return 1;
@@ -354,7 +356,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
       .bind(sourceId)
       .all<{ id: string; external_id: string }>();
 
-    const idsToDelete = (rows.results ?? [])
+    const idsToDelete = rows.results
       .filter((row) => !activeSet.has(row.external_id))
       .map((row) => row.id);
 
@@ -1371,9 +1373,9 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
         params.jobsAnalyzed,
         params.jobsPruned ?? null,
         params.notificationsSent,
-        params.sourcesCount ?? 0,
-        params.jobsFilteredIn ?? 0,
-        params.errorsCount ?? 0,
+        metric(params.sourcesCount),
+        metric(params.jobsFilteredIn),
+        metric(params.errorsCount),
         params.errorSummary,
         runId
       )
@@ -1464,9 +1466,9 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
          SET status = 'failed',
              finished_at = datetime('now'),
              error_summary = 'Аварийное завершение (превышен таймаут выполнения)'
-         WHERE status = 'running' AND strftime('%s', started_at) < ?`
+         WHERE status = 'running' AND unixepoch(started_at) < ?`
       )
-      .bind(String(thresholdTimestamp))
+      .bind(thresholdTimestamp)
       .run();
 
     const changedCount = result.meta?.changes ?? 0;
@@ -1514,13 +1516,13 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
       id: row.id,
       runType: row.run_type,
       status: row.status as TaskRunRecord['status'],
-      jobsDiscovered: row.jobs_discovered ?? 0,
-      jobsQueued: row.jobs_queued ?? 0,
-      jobsFilteredIn: row.jobs_filtered_in ?? 0,
-      jobsAnalyzed: row.jobs_analyzed ?? 0,
-      notificationsSent: row.notifications_sent ?? 0,
-      sourcesCount: row.sources_count ?? 0,
-      errorsCount: row.errors_count ?? 0,
+      jobsDiscovered: metric(row.jobs_discovered),
+      jobsQueued: metric(row.jobs_queued),
+      jobsFilteredIn: metric(row.jobs_filtered_in),
+      jobsAnalyzed: metric(row.jobs_analyzed),
+      notificationsSent: metric(row.notifications_sent),
+      sourcesCount: metric(row.sources_count),
+      errorsCount: metric(row.errors_count),
       errorSummary: row.error_summary ?? null,
       startedAt: row.started_at,
       finishedAt: row.finished_at ?? null

@@ -75,7 +75,7 @@ export class GreenhouseSourceAdapter implements JobSourceAdapter {
         company: this.companyDisplayName,
         rawDescription: plainDescription,
         location: locationName,
-        workFormatHint: detectGreenhouseWorkFormat(locationName, plainDescription),
+        workFormatHint: detectGreenhouseWorkFormat(item.location?.name ?? '', plainDescription),
         employmentTypeHint: 'full_time',
         salaryTextHint: null,
         publishedAt: item.updated_at ?? null

@@ -54,14 +54,14 @@ export function parseRssFeedXml(xmlText: string): ParsedRssItem[] {
   }
 
   const itemBlocks = Array.from(xmlText.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)).map(
-    (match) => match[1] ?? ''
+    (match) => match[1]!
   );
 
   const entryBlocks =
     itemBlocks.length > 0
       ? itemBlocks
       : Array.from(xmlText.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/gi)).map(
-          (match) => match[1] ?? ''
+          (match) => match[1]!
         );
 
   const parsedItems: ParsedRssItem[] = [];

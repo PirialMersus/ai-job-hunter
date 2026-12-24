@@ -13,7 +13,7 @@ const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
 
 export function decodeHtmlEntities(input: string): string {
   return input
-    .replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (fullMatch, entityBody: string) => {
+    .replace(/&(#(?:[xX][0-9a-fA-F]+|[0-9]+)|[a-zA-Z]+);/g, (fullMatch, entityBody: string) => {
       const lowerMatch = fullMatch.toLowerCase();
       const named = NAMED_HTML_ENTITIES[lowerMatch];
       if (named !== undefined) {
@@ -22,12 +22,12 @@ export function decodeHtmlEntities(input: string): string {
 
       if (entityBody.startsWith('#x') || entityBody.startsWith('#X')) {
         const codePoint = Number.parseInt(entityBody.slice(2), 16);
-        return Number.isNaN(codePoint) ? fullMatch : String.fromCodePoint(codePoint);
+        return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : fullMatch;
       }
 
       if (entityBody.startsWith('#')) {
         const codePoint = Number.parseInt(entityBody.slice(1), 10);
-        return Number.isNaN(codePoint) ? fullMatch : String.fromCodePoint(codePoint);
+        return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : fullMatch;
       }
 
       return fullMatch;

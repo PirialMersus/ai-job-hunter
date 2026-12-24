@@ -12,7 +12,7 @@ function isPublicEmployerEmail(email: string): boolean {
   if (IGNORED_EMAIL_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
     return false;
   }
-  const domain = lower.split('@')[1] ?? '';
+  const domain = lower.slice(lower.indexOf('@') + 1);
   return !IGNORED_EMAIL_DOMAINS.includes(domain);
 }
 

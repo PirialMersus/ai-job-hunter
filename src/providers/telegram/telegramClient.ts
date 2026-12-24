@@ -1,4 +1,7 @@
+import { withRequestDeadline } from '../../utils/request.js';
 import type { FetchFunction } from '../sources/httpFetchHelper.js';
+
+const RETRY = Symbol('retry');
 
 export interface InlineKeyboardButton {
   text: string;
@@ -68,7 +71,7 @@ function updateOpenHtmlTagStack(chunk: string, initialStack: string[]): string[]
 
   for (const match of tagMatches) {
     const fullTag = match[0];
-    const tagName = (match[1] ?? '').toLowerCase();
+    const tagName = match[1]!.toLowerCase();
     if (!['b', 'strong', 'i', 'em', 'u', 's', 'code', 'pre', 'a'].includes(tagName)) {
       continue;
     }
@@ -158,57 +161,55 @@ export class TelegramClient {
     const totalAttempts = 1 + this.maxRetries;
 
     for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
-      const abortController = new AbortController();
-      const timeoutHandle = setTimeout(() => abortController.abort(), this.timeoutMs);
+      const result = await withRequestDeadline<T | typeof RETRY>(this.timeoutMs, async signal => {
+        try {
+          const invokeFetch = this.fetchFn;
+          const response = await invokeFetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: signal
+          });
 
-      try {
-        const invokeFetch = this.fetchFn;
-        const response = await invokeFetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-          signal: abortController.signal
-        });
+          const payload = (await response.json().catch(() => null)) as {
+            ok?: boolean;
+            description?: string;
+            parameters?: { retry_after?: number };
+            result?: T;
+          } | null;
 
-        const payload = (await response.json().catch(() => null)) as {
-          ok?: boolean;
-          description?: string;
-          parameters?: { retry_after?: number };
-          result?: T;
-        } | null;
+          if (response.ok && payload?.ok && payload.result !== undefined) {
+            return payload.result;
+          }
 
-        if (response.ok && payload?.ok && payload.result !== undefined) {
-          return payload.result;
+          const retryAfter = payload?.parameters?.retry_after ?? null;
+          const description = payload?.description ?? `HTTP ${response.status}`;
+          const isRetryable = response.status === 429 || response.status >= 500;
+
+          if (isRetryable && attempt < totalAttempts) {
+            const waitMs = retryAfter !== null ? retryAfter * 1000 : 500 * attempt;
+            await this.sleepFn(waitMs);
+            return RETRY;
+          }
+
+          throw new TelegramApiError(
+            `Telegram ${methodName} failed: ${description}`,
+            response.status,
+            retryAfter
+          );
+        } catch (error) {
+          if (error instanceof TelegramApiError) {
+            throw error;
+          }
+          if (attempt < totalAttempts) {
+            await this.sleepFn(500 * attempt);
+            return RETRY;
+          }
+          const message = error instanceof Error ? error.message : String(error);
+          throw new TelegramApiError(`Telegram ${methodName} error: ${message}`, 0, null);
         }
-
-        const retryAfter = payload?.parameters?.retry_after ?? null;
-        const description = payload?.description ?? `HTTP ${response.status}`;
-        const isRetryable = response.status === 429 || response.status >= 500;
-
-        if (isRetryable && attempt < totalAttempts) {
-          const waitMs = retryAfter !== null ? retryAfter * 1000 : 500 * attempt;
-          await this.sleepFn(waitMs);
-          continue;
-        }
-
-        throw new TelegramApiError(
-          `Telegram ${methodName} failed: ${description}`,
-          response.status,
-          retryAfter
-        );
-      } catch (error) {
-        if (error instanceof TelegramApiError) {
-          throw error;
-        }
-        if (attempt < totalAttempts) {
-          await this.sleepFn(500 * attempt);
-          continue;
-        }
-        const message = error instanceof Error ? error.message : String(error);
-        throw new TelegramApiError(`Telegram ${methodName} error: ${message}`, 0, null);
-      } finally {
-        clearTimeout(timeoutHandle);
-      }
+      });
+      if (result !== RETRY) return result;
     }
 
     throw new TelegramApiError(`Telegram ${methodName} exhausted retries`, 0, null);

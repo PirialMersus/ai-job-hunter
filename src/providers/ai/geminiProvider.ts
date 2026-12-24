@@ -1,3 +1,4 @@
+import { withRequestDeadline } from '../../utils/request.js';
 import { parseAndValidateAiAnalysis, AiResponseValidationError } from '../../core/aiAnalysisValidator.js';
 import { buildJobAnalysisSystemPrompt, buildJobAnalysisUserPrompt } from '../../core/aiPromptBuilder.js';
 import type { AiAnalysisInput, AiAnalysisProvider } from '../../domain/interfaces.js';
@@ -63,89 +64,86 @@ export class GeminiProvider implements AiAnalysisProvider {
     }
 
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.modelName)}:generateContent`;
-    const abortController = new AbortController();
-    const timeoutHandle = setTimeout(() => abortController.abort(), this.timeoutMs);
-
-    try {
-      const response = await this.fetchFn(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': this.apiKey
-        },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: buildJobAnalysisSystemPrompt() }]
+    return withRequestDeadline(this.timeoutMs, async signal => {
+      try {
+        const response = await this.fetchFn(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': this.apiKey
           },
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: buildJobAnalysisUserPrompt(input) }]
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: buildJobAnalysisSystemPrompt() }]
+            },
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: buildJobAnalysisUserPrompt(input) }]
+              }
+            ],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: 'application/json'
             }
-          ],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json'
-          }
-        }),
-        signal: abortController.signal
-      });
+          }),
+          signal: signal
+        });
 
-      if (!response.ok) {
-        const errorText = await response.text().catch(() => '');
-        throw classifyHttpStatusToAiError(
-          this.providerName,
-          response.status,
-          errorText,
-          response.headers
-        );
-      }
+        if (!response.ok) {
+          const errorText = await response.text().catch(() => '');
+          throw classifyHttpStatusToAiError(
+            this.providerName,
+            response.status,
+            errorText,
+            response.headers
+          );
+        }
 
-      const payload = (await response.json()) as GeminiApiResponse;
-      const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText || rawText.trim().length === 0) {
+        const payload = (await response.json()) as GeminiApiResponse;
+        const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText || rawText.trim().length === 0) {
+          throw new AiProviderError({
+            providerName: this.providerName,
+            kind: 'invalid_response',
+            message: 'Gemini returned an empty candidate response',
+            retryableOnSameProvider: true,
+            fallbackToNextProvider: true
+          });
+        }
+
+        return parseAndValidateAiAnalysis(rawText, input, `${this.providerName}:${this.modelName}`);
+      } catch (error) {
+        if (error instanceof AiProviderError) {
+          throw error;
+        }
+        if (error instanceof AiResponseValidationError) {
+          throw new AiProviderError({
+            providerName: this.providerName,
+            kind: 'invalid_response',
+            message: error.message,
+            retryableOnSameProvider: true,
+            fallbackToNextProvider: true
+          });
+        }
+        if (error instanceof Error && error.name === 'AbortError') {
+          throw new AiProviderError({
+            providerName: this.providerName,
+            kind: 'timeout',
+            message: `Gemini request timed out after ${this.timeoutMs}ms`,
+            retryableOnSameProvider: true,
+            fallbackToNextProvider: true
+          });
+        }
+        const message = error instanceof Error ? error.message : String(error);
         throw new AiProviderError({
           providerName: this.providerName,
-          kind: 'invalid_response',
-          message: 'Gemini returned an empty candidate response',
+          kind: 'http_error',
+          message: `Gemini request failed: ${message}`,
           retryableOnSameProvider: true,
           fallbackToNextProvider: true
         });
       }
-
-      return parseAndValidateAiAnalysis(rawText, input, `${this.providerName}:${this.modelName}`);
-    } catch (error) {
-      if (error instanceof AiProviderError) {
-        throw error;
-      }
-      if (error instanceof AiResponseValidationError) {
-        throw new AiProviderError({
-          providerName: this.providerName,
-          kind: 'invalid_response',
-          message: error.message,
-          retryableOnSameProvider: true,
-          fallbackToNextProvider: true
-        });
-      }
-      if (error instanceof Error && error.name === 'AbortError') {
-        throw new AiProviderError({
-          providerName: this.providerName,
-          kind: 'timeout',
-          message: `Gemini request timed out after ${this.timeoutMs}ms`,
-          retryableOnSameProvider: true,
-          fallbackToNextProvider: true
-        });
-      }
-      const message = error instanceof Error ? error.message : String(error);
-      throw new AiProviderError({
-        providerName: this.providerName,
-        kind: 'http_error',
-        message: `Gemini request failed: ${message}`,
-        retryableOnSameProvider: true,
-        fallbackToNextProvider: true
-      });
-    } finally {
-      clearTimeout(timeoutHandle);
-    }
+    });
   }
 }

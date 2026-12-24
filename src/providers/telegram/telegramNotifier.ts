@@ -28,7 +28,7 @@ export function getKyivDateAndTime(now: Date = new Date()): {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false
+    hourCycle: 'h23'
   });
 
   const parts = formatter.formatToParts(now);
@@ -37,9 +37,8 @@ export function getKyivDateAndTime(now: Date = new Date()): {
     byType[part.type] = part.value;
   }
 
-  const hour = byType.hour === '24' ? '00' : (byType.hour ?? '00');
-  const dateKey = `${byType.year ?? '1970'}-${byType.month ?? '01'}-${byType.day ?? '01'}`;
-  const timeKey = `${hour}:${byType.minute ?? '00'}`;
+  const dateKey = `${byType.year}-${byType.month}-${byType.day}`;
+  const timeKey = `${byType.hour}:${byType.minute}`;
   return { dateKey, timeKey };
 }
 

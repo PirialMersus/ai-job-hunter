@@ -1,3 +1,4 @@
+import { errorMessage } from '../../utils/request.js';
 export type FetchFunction = typeof fetch;
 
 export async function fetchTextWithTimeout(
@@ -41,7 +42,7 @@ export async function fetchJsonWithTimeout<T>(
   try {
     return JSON.parse(rawText) as T;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     throw new Error(`Invalid JSON from ${url}: ${message}`);
   }
 }

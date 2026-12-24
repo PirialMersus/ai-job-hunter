@@ -152,10 +152,6 @@ export class TelegramBotHandler {
     await this.telegramClient.sendMessage(this.allowedUserId, message).catch(() => undefined);
   }
 
-  private isAuthorizedUser(userId: number | undefined): boolean {
-    return this.resolveAuthorizedUserId(userId) !== null;
-  }
-
   async handleUpdate(update: TelegramUpdate): Promise<BotHandleResult> {
     if (update.message) {
       const senderId = update.message.from?.id;
@@ -163,9 +159,10 @@ export class TelegramBotHandler {
 
       const rawText = (update.message.text ?? '').trim();
       const command =
-        REPLY_BUTTON_TO_COMMAND[rawText] ?? (rawText.split(/\s+/)[0]?.toLowerCase() ?? '');
+        REPLY_BUTTON_TO_COMMAND[rawText] ?? rawText.split(/\s+/)[0]!.toLowerCase();
 
-      if (!this.isAuthorizedUser(senderId)) {
+      let userId = this.resolveAuthorizedUserId(senderId);
+      if (userId === null) {
         if (this.notifyAdminOnVisitor) {
           await this.notifyAdminAboutVisitor(senderId, chatId, rawText, false);
         }
@@ -176,7 +173,6 @@ export class TelegramBotHandler {
         await this.notifyAdminAboutVisitor(senderId, chatId, rawText, true);
       }
 
-      let userId = this.resolveAuthorizedUserId(senderId) ?? 'primary';
       if (String(senderId) === this.allowedUserId) {
         const activeAdminProfile = await this.repository.getSetting('admin_active_profile');
         if (activeAdminProfile === 'oleg' || activeAdminProfile === 'primary') {
@@ -188,7 +184,8 @@ export class TelegramBotHandler {
 
     if (update.callback_query) {
       const senderId = update.callback_query.from.id;
-      if (!this.isAuthorizedUser(senderId)) {
+      let userId = this.resolveAuthorizedUserId(senderId);
+      if (userId === null) {
         await this.telegramClient.answerCallbackQuery(
           update.callback_query.id,
           'Нет доступа'
@@ -196,7 +193,6 @@ export class TelegramBotHandler {
         return { handled: true, authorized: false, action: 'rejected_unauthorized_callback' };
       }
 
-      let userId = this.resolveAuthorizedUserId(senderId) ?? 'primary';
       if (String(senderId) === this.allowedUserId) {
         const activeAdminProfile = await this.repository.getSetting('admin_active_profile');
         if (activeAdminProfile === 'oleg' || activeAdminProfile === 'primary') {
@@ -457,7 +453,7 @@ export class TelegramBotHandler {
 
     if (data.startsWith('v:page:')) {
       const [, , filterRaw, pageRaw] = data.split(':');
-      const filter = (filterRaw ?? 'all') as VacancyFilter;
+      const filter = filterRaw as VacancyFilter;
       const page = Math.max(1, Number.parseInt(pageRaw ?? '1', 10) || 1);
       await this.telegramClient.answerCallbackQuery(query.id);
       if (chatId !== undefined) {
@@ -596,7 +592,7 @@ export class TelegramBotHandler {
         rejectionReason: reasonRaw as RejectionReason
       });
 
-      const REJECTION_REASON_DISPLAY: Readonly<Record<string, string>> = {
+      const REJECTION_REASON_DISPLAY: Readonly<Record<RejectionReason, string>> = {
         salary: 'Низкая зарплата',
         technologies: 'Не те технологии',
         seniority: 'Не мой уровень',
@@ -606,7 +602,7 @@ export class TelegramBotHandler {
         work_schedule: 'График работы',
         other: 'Другое'
       };
-      const reasonLabel = REJECTION_REASON_DISPLAY[reasonRaw] ?? reasonRaw;
+      const reasonLabel = REJECTION_REASON_DISPLAY[reasonRaw as RejectionReason];
       const ackText = result.created
         ? `✅ Сохранено: ${reasonLabel}`
         : `Уже сохранено: ${reasonLabel}`;
@@ -630,23 +626,18 @@ export class TelegramBotHandler {
       } as const;
 
       const action = actionMap[code as keyof typeof actionMap];
-      if (!action) {
-        await this.telegramClient.answerCallbackQuery(query.id, 'Неизвестное действие');
-        return { handled: true, authorized: true, action: 'fb_unknown' };
-      }
-
       const result = await this.repository.recordFeedbackIdempotent({
         jobId,
         action,
         rejectionReason: null
       });
 
-      const FEEDBACK_ACTION_DISPLAY: Readonly<Record<string, string>> = {
+      const FEEDBACK_ACTION_DISPLAY: Readonly<Record<typeof action, string>> = {
         good_job: '👍 Подходит',
         save: '⭐ В избранное',
         hide_similar: '🚫 Скрыть похожие'
       };
-      const actionLabel = FEEDBACK_ACTION_DISPLAY[action] ?? action;
+      const actionLabel = FEEDBACK_ACTION_DISPLAY[action];
       const ackText = result.created ? `✅ ${actionLabel}` : `Уже сохранено: ${actionLabel}`;
       await this.telegramClient.answerCallbackQuery(query.id, ackText);
       return { handled: true, authorized: true, action: `fb_${action}` };

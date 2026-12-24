@@ -13,7 +13,7 @@ import {
   TelegramClient
 } from '../src/providers/telegram/telegramClient.js';
 import {
-  formatDailyDigestHtml,
+  formatDailyDigestHtml,formatStatusHtml,formatVacancyListHtml,
   formatLastRunHtml,
   formatSearchSummaryHtml,
   formatVacancyCardHtml
@@ -1345,4 +1345,54 @@ describe('Telegram profile, navigation and scheduled-report contracts',()=>{
     const text='<b>test</b><span>abc</span><i>'+('1234567890'.repeat(80))+'</i>';
     const split=splitTelegramMessage(text,256);assert.ok(split.length>2);assert.ok(split[1]?.startsWith('<i>'));
   });
+});
+
+it('renders sparse and legacy vacancy cards honestly, including alternative salary and unknown display values',async()=>{
+  const db=new InMemoryD1Database();const repo=new D1JobRepository(db);
+  const id=await seedAnalyzedJob(repo,{idSuffix:'edge',title:'Edge',company:'Acme',priority:'A',skillsMatchScore:90,jobQualityScore:88,hireabilityScore:93,ukraineEligible:'eligible'});
+  const view=(await repo.getAnalyzedJobViewById(id))!;
+  view.contacts.publicContactLinks=['https://example.test/contact'];const a=view.analysis;
+  a.requiredTechnologies=[];a.whyMatches=[];a.whyHireable=[];a.unknownsAndCaveats=[];a.workLifeBalanceEvidence.unknownAreas=[];a.jobQualityEvidence.unknownAreas=[];
+  a.hireabilityExplanation='';a.salaryEstimated=true;a.salaryCurrency=null;a.salaryMin=null;a.salaryMax=null;
+  a.criticalSkillGaps=[{severity:'quick_to_learn',skill:'CSS',note:''}];
+  assert.match(formatVacancyCardHtml(view),/Зарплата:<\/b> Не указана/);assert.match(formatVacancyCardHtml(view),/Нет данных/);
+  a.salaryEstimationNote='<estimate>';assert.match(formatVacancyCardHtml(view),/&lt;estimate&gt;/);
+  a.salaryMax=100;a.salaryPeriod='unknown';a.salaryGrossOrNet='net';assert.match(formatVacancyCardHtml(view),/100.*на руки.*ОЦЕНКА/);
+  Object.assign(a,{salaryMin:10,salaryMax:null,salaryPeriod:'per-shift',salaryConfidence:'legacy-confidence',salaryGrossOrNet:'legacy-tax',
+    workFormat:'legacy-format',ukraineEligible:'legacy-region',overallRecommendation:'legacy-recommendation'});
+  Object.assign(a.criticalSkillGaps[0]!,{severity:'legacy-gap'});
+  const str=formatVacancyCardHtml(view);for(const term of ['per-shift','legacy-confidence','legacy-tax','legacy-format','legacy-region','legacy-recommendation','legacy-gap','https://example.test/contact'])assert.ok(str.includes(term),term);
+  await repo.acquireRunLock('fixture');await repo.recordSourceRunFailure('dou-rss','network');
+  assert.match(formatStatusHtml(await repo.getSystemStatus()),/ВНИМАНИЕ\(1\)/);
+  assert.match(formatVacancyListHtml([],0,1,1,'legacy' as never),/Вакансии/);
+  const run=(await repo.getLastTaskRun())!;
+  for(const [status,err,count,expected] of [['partial','провайдер',7,'Предупреждение:'],['partial','квота',0,'Предупреждение:'],['partial','приостановлен',2,'Предупреждение:'],
+    ['partial','feed error',2,'Ошибки:'],['failed','network',1,'Ошибки:'],['legacy','warning',0,'Предупреждение:']] as const){
+    const sample={...run,status:status as typeof run.status,errorSummary:err,errorsCount:count};
+    for(const render of [formatSearchSummaryHtml,formatLastRunHtml])assert.ok(render(sample).includes(expected));
+  }
+});
+it('does not lose the owner alert when an optional recipient copy fails',async()=>{
+  const db=new InMemoryD1Database();const repo=new D1JobRepository(db);
+  const seed=(id:string)=>seedAnalyzedJob(repo,{idSuffix:id,title:'Dev '+id,company:'A',priority:'A',skillsMatchScore:99,hireabilityScore:95,jobQualityScore:91,ukraineEligible:'eligible'});
+  const client=new TelegramClient({botToken:'test',maxRetries:0,fetchFn:async()=>{throw Error('unexpected real send');}});
+  const seen:string[]=[];client.sendMessage=async(id)=>{seen.push(String(id));if(id==='copy')throw 'copy blocked';return [];};
+  await seed('a');const r=await sendPendingInstantAlerts(repo,client,'user',{userId:'test',adminCopyChatId:'copy'});assert.equal(r.sent,1);assert.deepEqual(seen,['user','copy']);
+  await seed('b');client.sendMessage=async()=>{throw 'network';};
+  const bad=await sendPendingInstantAlerts(repo,client,'user',{adminCopyChatId:'user'});assert.equal(bad.errors[0]?.message,'network');
+  client.sendMessage=async()=>[];assert.equal((await sendDailyDigestIfDue(repo,client,'user',{force:true})).sent,true);
+});
+
+it('splits before a tag when the nominal cut falls inside its name; indicates the selected filter',async()=>{
+  const prefix='x'.repeat(190);const chunks=splitTelegramMessage(prefix+'<strong>bold</strong>'+'y'.repeat(250),256);
+  assert.equal(chunks[0],prefix);assert.ok(chunks[1]?.startsWith('<strong>'));
+  const {buildVacancyListKeyboard}=await import('../src/providers/telegram/telegramKeyboards.js');
+  for(const filter of ['new','worth_applying'] as const){
+    const keys=buildVacancyListKeyboard([],1,1,filter).inline_keyboard.flat();assert.ok(keys.find(k=>k.callback_data==='v:flt:'+filter)?.text.startsWith('•'));
+  }
+});
+
+it('represents local midnight as 00:00 on both UTC offsets',()=>{
+  assert.deepEqual(getKyivDateAndTime(new Date('2026-12-01T22:00:00Z')),{dateKey:'2026-12-02',timeKey:'00:00'});
+  assert.deepEqual(getKyivDateAndTime(new Date('2026-06-01T21:00:00Z')),{dateKey:'2026-06-02',timeKey:'00:00'});
 });

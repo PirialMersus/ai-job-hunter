@@ -1,3 +1,4 @@
+import { withRequestDeadline } from '../utils/request.js';
 import type {
   AnalysisQueueItem,
   JobPriority,
@@ -8,6 +9,8 @@ import type {
   SuppressedPattern
 } from '../domain/types.js';
 import type { FetchFunction } from '../providers/sources/httpFetchHelper.js';
+
+const RETRY = Symbol('retry');
 
 export interface WorkerInternalApiClientConfig {
   baseUrl: string;
@@ -41,40 +44,38 @@ export class WorkerInternalApiClient {
     const totalAttempts = 1 + this.maxRetries;
 
     for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
-      const abortController = new AbortController();
-      const timeoutHandle = setTimeout(() => abortController.abort(), this.timeoutMs);
+      const result = await withRequestDeadline<T | typeof RETRY>(this.timeoutMs, async signal => {
+        try {
+          const response = await this.fetchFn(url, {
+            method,
+            headers: {
+              Authorization: `Bearer ${this.internalApiSecret}`,
+              'Content-Type': 'application/json'
+            },
+            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+            signal: signal
+          });
 
-      try {
-        const response = await this.fetchFn(url, {
-          method,
-          headers: {
-            Authorization: `Bearer ${this.internalApiSecret}`,
-            'Content-Type': 'application/json'
-          },
-          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-          signal: abortController.signal
-        });
+          if (response.ok) {
+            return (await response.json()) as T;
+          }
 
-        if (response.ok) {
-          return (await response.json()) as T;
+          if (response.status >= 500 && attempt < totalAttempts) {
+            await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+            return RETRY;
+          }
+
+          const errText = await response.text().catch(() => '');
+          throw new Error(`Internal API ${method} ${path} failed with HTTP ${response.status}: ${errText.slice(0, 160)}`);
+        } catch (error) {
+          if (attempt < totalAttempts && !(error instanceof Error && error.message.includes('HTTP 4'))) {
+            await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+            return RETRY;
+          }
+          throw error;
         }
-
-        if (response.status >= 500 && attempt < totalAttempts) {
-          await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
-          continue;
-        }
-
-        const errText = await response.text().catch(() => '');
-        throw new Error(`Internal API ${method} ${path} failed with HTTP ${response.status}: ${errText.slice(0, 160)}`);
-      } catch (error) {
-        if (attempt < totalAttempts && !(error instanceof Error && error.message.includes('HTTP 4'))) {
-          await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
-          continue;
-        }
-        throw error;
-      } finally {
-        clearTimeout(timeoutHandle);
-      }
+      });
+      if (result !== RETRY) return result;
     }
 
     throw new Error(`Internal API ${method} ${path} exhausted retries`);

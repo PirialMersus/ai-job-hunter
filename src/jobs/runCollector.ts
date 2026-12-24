@@ -1,3 +1,4 @@
+import { errorMessage } from '../utils/request.js';
 import { pathToFileURL } from 'node:url';
 import { AiRouter, AllAiProvidersUnavailableError } from '../core/aiRouter.js';
 import { extractPublicContactsFromVacancy } from '../core/contactExtractor.js';
@@ -48,7 +49,7 @@ function parseBoardList(rawList: string | undefined): Array<{ token: string; nam
     .filter((entry) => entry.length > 0)
     .map((entry) => {
       const [token, displayName] = entry.split(':');
-      const cleanToken = (token ?? '').trim();
+      const cleanToken = token!.trim();
       const cleanName = (displayName ?? cleanToken).trim();
       return { token: cleanToken, name: cleanName };
     })
@@ -250,7 +251,7 @@ export async function runCollectorPipeline(options: {
           result.sourceFailures += 1;
           result.errorsCount += 1;
           runStatus = 'partial';
-          const message = sourceError instanceof Error ? sourceError.message : String(sourceError);
+          const message = errorMessage(sourceError);
           errorsSummary.push(`${source.sourceId}: ${message}`);
           await apiClient.reportSourceStatus({
             id: source.sourceId,
@@ -346,7 +347,7 @@ export async function runCollectorPipeline(options: {
           await new Promise((resolve) => setTimeout(resolve, interItemDelayMs));
         }
       } catch (aiError) {
-        const message = aiError instanceof Error ? aiError.message : String(aiError);
+        const message = errorMessage(aiError);
         if (aiError instanceof AllAiProvidersUnavailableError) {
           result.stoppedDueToQuotaExhaustion = true;
           runStatus = 'partial';
@@ -396,7 +397,7 @@ export async function runCollectorPipeline(options: {
   } catch (fatalError) {
     runStatus = 'failed';
     result.errorsCount += 1;
-    errorsSummary.push(fatalError instanceof Error ? fatalError.message : String(fatalError));
+    errorsSummary.push(errorMessage(fatalError));
     throw fatalError;
   } finally {
     await apiClient.finishRunLock({
@@ -427,7 +428,7 @@ if (isExecutedDirectly) {
       console.log(JSON.stringify(summary));
     })
     .catch((error) => {
-      console.error(error instanceof Error ? error.message : String(error));
+      console.error(errorMessage(error));
       process.exitCode = 1;
     });
 }
