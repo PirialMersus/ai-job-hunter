@@ -361,3 +361,23 @@ it('counts updates apart from insertions on repeated ingest, and persists analys
   assert.equal(row.ai_provider, null);
   assert.equal(row.ai_model, null);
 });
+
+it('default Worker and standalone Telegram client issue JSON POSTs via the runtime fetch binding', async t => {
+  const calls: { url: string; method?: string; body: string }[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), method: init?.method, body: String(init?.body) });
+    return Response.json({ ok: true, result: true });
+  });
+  const { TelegramClient } = await import('../src/providers/telegram/telegramClient.js');
+  assert.equal(await new TelegramClient({ botToken: 'fixture' }).setMyCommands([]), true);
+  const { env } = ctx();
+  const response = await createWorkerApp().fetch(new Request('https://example.test/internal/telegram/set_commands', {
+    method: 'POST', headers: { authorization: 'Bearer internal' }
+  }), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true });
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(c => c.method === 'POST' && c.url.endsWith('/botfixture/setMyCommands')));
+  assert.deepEqual(JSON.parse(calls[0]!.body), { commands: [] });
+  assert.ok(JSON.parse(calls[1]!.body).commands.length > 0);
+});
