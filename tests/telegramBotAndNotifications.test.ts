@@ -1266,3 +1266,83 @@ describe('Telegram notifications, Europe/Kyiv digest, message splitting, and API
     assert.ok(!sentText.includes('BattalionCo'));
   });
 });
+
+describe('Telegram profile, navigation and scheduled-report contracts',()=>{
+  function create(config:Partial<ConstructorParameters<typeof TelegramBotHandler>[0]>={}) {
+    const db=new InMemoryD1Database();const repository=new D1JobRepository(db);
+    const {calls,client}=createMockTelegramClient();
+    const bot=new TelegramBotHandler({allowedUserId:'101',notifyAdminOnVisitor:true,userChatIds:{oleg:'202',empty:'',none:'0',pending:'REPLACE_WITH_OLEG_TELEGRAM_ID'},
+      repository,telegramClient:client,...config});
+    const msg=(text?:string,id?:number)=>bot.handleUpdate({message:{chat:{id:id??303},message_id:4,...(id===undefined?{}:{from:{id}}),...(text===undefined?{}:{text})}});
+    const cb=(data?:string,id=101,inline=false)=>bot.handleUpdate({callback_query:{id:'abc',from:{id},...(data===undefined?{}:{data}),...(!inline?{message:{chat:{id},message_id:4}}:{})}});
+    return {db,repository,calls,client,bot,msg,cb};
+  }
+  it('isolates admin commands, ignores empty updates and handles visitors with or without an owner',async()=>{
+    const {repository,calls,bot,msg,cb}=create();
+    assert.equal((await bot.handleUpdate({})).action,'ignored_empty_update');
+    assert.equal((await msg()).authorized,false); assert.match(String(calls.at(-1)!.body.text),/ID: unknown/);
+    assert.equal((await msg('/start',202)).action,'command_start');assert.ok(calls.some(c=>String(c.body.text).includes('Авторизованный пользователь')));
+    assert.equal((await msg('/switch',202)).action,'command_unknown');
+    assert.equal((await msg('/switch',101)).action,'switch_profile');assert.equal(await repository.getSetting('admin_active_profile'),'oleg');
+    assert.equal((await cb('v:noop')).action,'v_noop');
+    assert.equal((await msg('/oleg',101)).action,'oleg_vacancies');
+    assert.equal((await msg('/switch',101)).action,'switch_profile');assert.equal(await repository.getSetting('admin_active_profile'),'primary');
+    await repository.setSetting('last_github_dispatch_result','bad <upstream>');
+    assert.equal((await msg('/status',101)).action,'command_status');assert.match(String(calls.at(-1)!.body.text),/&lt;upstream&gt;/);
+    for(const owner of ['', '0']){
+      const x=create({allowedUserId:owner});assert.equal((await x.msg('x',301)).authorized,false);
+      assert.equal(x.calls.length,0);
+    }
+  });
+  it('manual search distinguishes a daily report from run status and dispatch errors',async()=>{
+    const x=create();assert.equal((await x.msg('/search',101)).action,'command_run_now_disabled');
+    for(const result of [{triggered:false},{triggered:false,reason:'<missing>'},{triggered:true}]){
+      const y=create({onManualDispatchRequest:async()=>result});assert.equal((await y.msg('/search',101)).action,'command_run_now');
+      const html=String(y.calls.at(-1)!.body.text);
+      assert.match(html,result.triggered?/09:00 по Киеву/:result.reason?/&lt;missing&gt;/:/Неизвестная ошибка/);
+      assert.doesNotMatch(html,/После завершения бот автоматически/);
+    }
+  });
+  it('handles deleted jobs, stale pagination, inline callbacks and missing data',async()=>{
+    const {cb,calls}=create();
+    for(const [data,action] of [[undefined,'callback_unknown'],['v:open:','vacancy_not_found'],['v:open:unknown','vacancy_not_found'],['draft:unknown','draft_not_found'],
+      ['fb:good:','fb_invalid'],['fb:back:','fb_back'],['fb:not:','fb_choose_reason'],['fb:reason:','fb_invalid_reason'],['fb:reason:j:other-value','fb_invalid_reason'],
+      ['nav:saved','nav_saved'],['nav:recent:-2','nav_recent'],['v:page:all:not-a-number','page_all_1'],['v:page:saved','page_saved_1'],['v:flt:all','filter_all']] as const){
+      assert.equal((await cb(data)).action,action);
+      assert.equal((await cb(data,101,true)).action,action);
+    }
+    assert.ok(calls.some(c=>String(c.body.text).includes('Сохранённых вакансий пока нет')));
+  });
+  it('opens, saves and paginates real fixture jobs; sends a new card when an edit is rejected',async()=>{
+    const {repository,client,cb,calls}=create();
+    const seed=(id:string)=>seedAnalyzedJob(repository,{idSuffix:id,title:id,company:'c',priority:'A',skillsMatchScore:88,hireabilityScore:88,jobQualityScore:88,ukraineEligible:'eligible'});
+    const j=await seed('First');await seed('Second');
+    for(const state of ['hide','good','save']) {assert.match((await cb('fb:'+state+':'+j)).action,/^fb_/);await cb('fb:'+state+':'+j);assert.match(String(calls.at(-1)!.body.text),/Уже сохранено/);}
+    assert.equal((await cb('nav:saved:0')).action,'nav_saved'); assert.match(String(calls.at(-1)!.body.text),/Сохранённая #1/);
+    for(const offset of [0,1]){await cb('nav:recent:'+offset);assert.match(String(calls.at(-1)!.body.text),new RegExp('Вакансия #'+(offset+1)));}
+    for(const a of ['fb:not:','fb:back:']) {await cb(a+j+':saved:2');assert.equal(calls.at(-1)!.method,'editMessageReplyMarkup');}
+    await cb('fb:reason:'+j+':salary');await cb('fb:reason:'+j+':salary');assert.match(String(calls.at(-1)!.body.text),/Уже сохранено/);
+    assert.equal((await cb('v:open:'+j)).action,'open_vacancy_card');assert.equal(calls.at(-1)!.method,'editMessageText');
+    client.editMessageText=async()=>{throw Error('message expired');};
+    for(const data of ['v:flt:saved','v:page:all:2','v:open:'+j+':saved:bad']){
+      await cb(data);assert.equal(calls.at(-1)!.method,'sendMessage');
+    }
+    assert.equal((await cb('v:open:'+j,101,true)).action,'open_vacancy_card');
+    await cb('draft:'+j);await cb('draft:'+j,101,true);assert.equal((await repository.getAnalyzedJobViewById(j))?.coverLetterDraft?.length!>0,true);
+  });
+  it('handles missing Telegram credentials, network recovery and original transport error shapes',async()=>{
+    const nil=new TelegramClient({botToken:' '});
+    await assert.rejects(nil.sendMessage(1,'x'),/not configured/);
+    let n=0;const retried=new TelegramClient({botToken:'x',maxRetries:1,fetchFn:async()=>{if(!n++)throw 'no network';return Response.json({ok:true,result:true});}});
+    assert.equal(await retried.setMyCommands([]),true);assert.equal(n,2);
+    for(const failure of [Error('timeout'),'dns']) {
+      const t=new TelegramClient({botToken:'x',maxRetries:0,fetchFn:async()=>{throw failure;}});
+      await assert.rejects(t.answerCallbackQuery('callback'),/timeout|dns/);
+    }
+    const malformed=new TelegramClient({botToken:'x',maxRetries:0,fetchFn:async()=>new Response('no json',{status:503})});
+    await assert.rejects(malformed.editMessageText(1,2,'x'),/HTTP 503/);
+    await assert.rejects(malformed.editMessageReplyMarkup(1,2,undefined),/HTTP 503/);
+    const text='<b>test</b><span>abc</span><i>'+('1234567890'.repeat(80))+'</i>';
+    const split=splitTelegramMessage(text,256);assert.ok(split.length>2);assert.ok(split[1]?.startsWith('<i>'));
+  });
+});

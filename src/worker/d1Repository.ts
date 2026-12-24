@@ -1343,6 +1343,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
       notificationsSent: number;
       sourcesCount?: number;
       jobsFilteredIn?: number;
+      jobsPruned?: number | null;
       errorsCount?: number;
       errorSummary: string | null;
     }
@@ -1354,19 +1355,21 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
              jobs_discovered = ?,
              jobs_queued = ?,
              jobs_analyzed = ?,
+             jobs_pruned = ?,
              notifications_sent = ?,
              sources_count = ?,
              jobs_filtered_in = ?,
              errors_count = ?,
              error_summary = ?,
              finished_at = datetime('now')
-         WHERE id = ?`
+         WHERE id = ? AND status = 'running'`
       )
       .bind(
         params.status,
         params.jobsDiscovered,
         params.jobsQueued,
         params.jobsAnalyzed,
+        params.jobsPruned ?? null,
         params.notificationsSent,
         params.sourcesCount ?? 0,
         params.jobsFilteredIn ?? 0,

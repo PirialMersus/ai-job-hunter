@@ -10,7 +10,7 @@ import {
   type TelegramUpdate
 } from '../providers/telegram/telegramBotHandler.js';
 import { TelegramClient } from '../providers/telegram/telegramClient.js';
-import { formatSearchSummaryHtml } from '../providers/telegram/telegramFormatter.js';
+import { sendDailySearchReport } from './dailySearchReport.js';
 import {
   sendDailyDigestIfDue,
   sendPendingInstantAlerts
@@ -304,35 +304,11 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
               notificationsSent: parsed.data.notificationsSent ?? 0,
               sourcesCount: parsed.data.sourcesCount ?? 0,
               jobsFilteredIn: parsed.data.jobsFilteredIn ?? 0,
+              jobsPruned: parsed.data.jobsPruned ?? null,
               errorsCount: parsed.data.errorsCount ?? 0,
               errorSummary: parsed.data.errorSummary ?? null
             }
           );
-
-          if (
-            finishedRun &&
-            env.TELEGRAM_ALLOWED_USER_ID &&
-            (finishedRun.status === 'failed' || finishedRun.sourcesCount > 0)
-          ) {
-            try {
-              const telegramClient = new TelegramClient({
-                botToken: env.TELEGRAM_BOT_TOKEN,
-                fetchFn
-              });
-              const summaryHtml = formatSearchSummaryHtml(finishedRun, parsed.data.jobsPruned ?? 0);
-              const perUserRows = await env.DB.prepare(
-                `SELECT user_id, COUNT(*) as cnt FROM jobs GROUP BY user_id`
-              ).all<{ user_id: string; cnt: number }>();
-              const breakdown = (perUserRows.results ?? [])
-                .map((row) => `• ${row.user_id}: ${row.cnt}`)
-                .join('\n');
-              const fullSummary = breakdown
-                ? `${summaryHtml}\n\n<b>По профилям в БД:</b>\n${breakdown}`
-                : summaryHtml;
-              await telegramClient.sendMessage(env.TELEGRAM_ALLOWED_USER_ID, fullSummary);
-            } catch {
-            }
-          }
 
           return jsonResponse({ ok: true, run: finishedRun }, 200);
         }
@@ -594,6 +570,11 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
         }
 
         if (event.cron === '*/30 * * * *') {
+          ctx.waitUntil(sendDailySearchReport(env.DB, new TelegramClient({
+            botToken: env.TELEGRAM_BOT_TOKEN, fetchFn, maxRetries: 0
+          }), env.TELEGRAM_ALLOWED_USER_ID, event.scheduledTime).catch(err => {
+            console.error('Daily search report failed:', err instanceof Error ? err.message : String(err));
+          }));
           try {
             await triggerGitHubQueueProcessorWorkflow(env, fetchFn, repository);
           } catch (error) {

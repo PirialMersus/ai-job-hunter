@@ -137,3 +137,15 @@ describe('preFilter', () => {
     assert.match(decision.rejectionReason ?? '', /hide_similar/);
   });
 });
+
+it('separates explicit foreign restriction, office geography, and unknown geography before scoring',()=>{
+  const check=(o:Partial<RawDiscoveredJob>)=>evaluateVacancyPreFilter(createSampleJob({rawDescription:'web role',...o}));
+  assert.match(check({location:'Canada',workFormatHint:'remote'}).rejectionReason!,/Restricted to location/);
+  assert.match(check({location:'remote',rawDescription:'UK only'}).rejectionReason!,/Explicitly restricted/);
+  assert.ok(check({location:'unspecified',workFormatHint:'hybrid'}).matchReasons.some(s=>s.includes('Unknown geography')));
+  assert.equal(check({location:'Kosovo',workFormatHint:'office'}).accepted,true);
+  assert.equal(check({title:'Content Manager',rawDescription:'Maintain editorial calendar'}).accepted,false);
+  assert.equal(check({title:'Content Manager',rawDescription:'React and TypeScript'}).accepted,true);
+  assert.equal(check({title:'React Developer and Content Manager',rawDescription:'Maintain CMS'}).accepted,true);
+  assert.equal(evaluateVacancyPreFilter(createSampleJob(),[{id:'a',companyNormalized:null,titleKeywords:[]},{id:'b',companyNormalized:'other',titleKeywords:['frontend']}]).accepted,true);
+});
