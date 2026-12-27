@@ -1,7 +1,8 @@
+// src/providers/sources/leverSource.ts
 import type { JobSourceAdapter } from '../../domain/interfaces.js';
 import type { EmploymentType, RawDiscoveredJob, WorkFormat } from '../../domain/types.js';
 import { cleanHtmlToPlainText } from '../../utils/htmlCleaner.js';
-import { fetchJsonWithTimeout, type FetchFunction } from './httpFetchHelper.js';
+import { fetchJsonWithTimeout, SourceReadTimeout, type FetchFunction } from './httpFetchHelper.js';
 
 interface LeverPostingItem {
   id?: string;
@@ -67,7 +68,19 @@ export class LeverSourceAdapter implements JobSourceAdapter {
 
   async fetchLatestJobs(): Promise<RawDiscoveredJob[]> {
     const url = `https://api.lever.co/v0/postings/${encodeURIComponent(this.companySlug)}?mode=json`;
-    const payload = await fetchJsonWithTimeout<LeverPostingItem[]>(url, this.fetchFn);
+    let payload: LeverPostingItem[];
+    for (let attempt = 1; ; attempt++) {
+      try {
+        payload = await fetchJsonWithTimeout<LeverPostingItem[]>(url, this.fetchFn);
+        break;
+      } catch (error) {
+        if (!(error instanceof SourceReadTimeout)) throw error;
+        if (attempt === 2) {
+          throw new Error(`Тайм-аут чтения Lever: 2 попытки по ${error.timeoutMs / 1000} с`, { cause: error });
+        }
+        await new Promise<void>(resolve => setTimeout(resolve, 750));
+      }
+    }
     if (!Array.isArray(payload)) {
       throw new Error(`Unexpected Lever API response for ${this.companySlug}`);
     }
