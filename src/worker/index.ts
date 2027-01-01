@@ -1,3 +1,6 @@
+import { assessHiringLocation } from '../core/hiringLocation.js';
+import { getUserProfileConfig, USER_PROFILES } from '../domain/candidateProfile.js';
+import type { GeoBlockedDiscovery } from '../jobs/internalApiClient.js';
 import type {
   JobPriority,
   PublicContacts,
@@ -379,6 +382,7 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
         if (method === 'POST' && path === '/internal/jobs/ingest') {
           const parsed = await readLimitedJsonBody<{
             items: Array<{
+              userId?: string;
               dedupeHash: string;
               canonicalUrl: string;
               contentHash: string;
@@ -388,6 +392,7 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
               prefilterScore: number;
               contacts: PublicContacts;
             }>;
+            geoBlocked?: GeoBlockedDiscovery[];
           }>(request, MAX_INTERNAL_BODY_BYTES);
           if (!parsed.ok) {
             return parsed.response;
@@ -399,10 +404,33 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
             );
           }
 
+          const blocked = parsed.data.geoBlocked ?? [];
+          if (!Array.isArray(blocked) || blocked.length > MAX_INGEST_BATCH_SIZE ||
+              blocked.some(item => {
+                const profile = item && typeof item.userId === 'string' && Object.hasOwn(USER_PROFILES, item.userId) ? USER_PROFILES[item.userId] : undefined;
+                const job = item?.job;
+                return !profile || !job || typeof item.dedupeHash !== 'string' ||
+                  typeof job.sourceId !== 'string' || typeof job.title !== 'string' ||
+                  typeof job.rawDescription !== 'string' || typeof job.location !== 'string' ||
+                  !['remote', 'hybrid', 'office', 'unknown'].includes(job.workFormatHint) ||
+                  assessHiringLocation(job, profile.candidateProfile.locationCountry).status !== 'not_eligible';
+              })) {
+            return jsonResponse({ error: 'Invalid geographic restriction updates' }, 400);
+          }
+          for (const item of blocked) {
+            await repository.updateBlockedHiringLocation(item);
+          }
+
           let inserted = 0;
           let updated = 0;
           const registeredSources = new Set<string>();
           for (const item of parsed.data.items) {
+            const userId = item.userId ?? 'primary';
+            const profile = getUserProfileConfig(userId);
+            if (assessHiringLocation(item.job, profile.candidateProfile.locationCountry).status === 'not_eligible') {
+              await repository.updateBlockedHiringLocation({ userId, dedupeHash: item.dedupeHash, job: item.job });
+              continue;
+            }
             if (!registeredSources.has(item.job.sourceId)) {
               await repository.ensureSourceRegistered({
                 id: item.job.sourceId,

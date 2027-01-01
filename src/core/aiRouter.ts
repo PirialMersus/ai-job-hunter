@@ -1,3 +1,4 @@
+import { applyHiringLocationEvidence } from './hiringLocation.js';
 import type { AiAnalysisInput, AiAnalysisProvider } from '../domain/interfaces.js';
 import type { StructuredJobAnalysis } from '../domain/types.js';
 import { AiProviderError } from '../providers/ai/aiErrors.js';
@@ -128,7 +129,7 @@ export class AiRouter {
             message: null
           });
           return {
-            analysis,
+            analysis: applyHiringLocationEvidence(analysis, input.job, input.candidateProfile.locationCountry),
             providerName: provider.providerName,
             modelName,
             events
@@ -215,7 +216,7 @@ export class AiRouter {
             message: 'Succeeded after rate-limit wait'
           });
           return {
-            analysis,
+            analysis: applyHiringLocationEvidence(analysis, input.job, input.candidateProfile.locationCountry),
             providerName: candidate.provider.providerName,
             modelName,
             events

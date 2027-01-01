@@ -1,4 +1,5 @@
 import type { AiAnalysisInput } from '../domain/interfaces.js';
+import { assessHiringLocation } from './hiringLocation.js';
 
 const MAX_DESCRIPTION_CHARS_FOR_AI = 3500;
 
@@ -10,6 +11,7 @@ export function buildJobAnalysisSystemPrompt(): string {
     'Never fabricate salaries, company reviews, employee opinions, or Ukraine work eligibility.',
     'Absence of red flags does NOT mean a company is good; absence of overtime mentions does NOT mean no overtime.',
     'Remote does NOT automatically mean eligible from Ukraine.',
+    'Read vacancy.hiringCountryEvidence before the description. It is deterministic evidence from documented candidate-location fields and explicit hiring requirements, not company headquarters or time-zone data. If a hard list of permitted hiring countries excludes the candidate country, reject; do not call it uncertain. If explicit eligibility and raw text conflict, state the conflict. If hiringCountryEvidence is uncertain, do not upgrade it solely because a location label says remote or worldwide. Foreign roles with confirmed relocation and visa sponsorship remain conditional, not eligible from Ukraine.',
     'Use recentFeedbackSummary only as context for user preferences; never alter the core candidate profile.',
     '',
     'CRITICAL EVALUATION RULES (MUST BE FOLLOWED STRICTLY):',
@@ -126,6 +128,7 @@ export function buildJobAnalysisUserPrompt(input: AiAnalysisInput): string {
       source: input.job.sourceName,
       url: input.canonicalUrl,
       location: input.job.location,
+      hiringCountryEvidence: assessHiringLocation(input.job, input.candidateProfile.locationCountry),
       workFormatHint: input.job.workFormatHint,
       employmentTypeHint: input.job.employmentTypeHint,
       salaryTextHint: input.job.salaryTextHint,

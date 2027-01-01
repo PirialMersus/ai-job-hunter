@@ -1,6 +1,8 @@
 import { extractPublicContactsFromVacancy } from './contactExtractor.js';
 import { computeJobContentHash, computeJobDedupeHash, normalizeJobUrl } from './deduplicator.js';
 import { evaluateVacancyPreFilter } from './preFilter.js';
+import { assessHiringLocation } from './hiringLocation.js';
+import { CORE_CANDIDATE_PROFILE } from '../domain/candidateProfile.js';
 import type { JobSourceAdapter } from '../domain/interfaces.js';
 import type { SuppressedPattern } from '../domain/types.js';
 import type { D1JobRepository } from '../worker/d1Repository.js';
@@ -76,6 +78,9 @@ export async function collectJobsFromSources(
         const decision = evaluateVacancyPreFilter(job, suppressedPatterns);
 
         if (!decision.accepted) {
+          if (assessHiringLocation(job, CORE_CANDIDATE_PROFILE.locationCountry).status === 'not_eligible') {
+            await repository.updateBlockedHiringLocation({ userId: 'primary', dedupeHash, job });
+          }
           summary.totalRejectedPrefilter += 1;
           continue;
         }

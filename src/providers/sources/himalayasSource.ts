@@ -1,6 +1,7 @@
 import type { JobSourceAdapter } from '../../domain/interfaces.js';
 import type { EmploymentType, RawDiscoveredJob } from '../../domain/types.js';
 import { cleanHtmlToPlainText } from '../../utils/htmlCleaner.js';
+import { formatHimalayasLocationRestrictions } from '../../core/hiringLocation.js';
 import { fetchJsonWithTimeout, type FetchFunction } from './httpFetchHelper.js';
 
 interface HimalayasApiItem {
@@ -77,10 +78,7 @@ export class HimalayasSourceAdapter implements JobSourceAdapter {
         continue;
       }
 
-      const location =
-        Array.isArray(item.locationRestrictions) && item.locationRestrictions.length > 0
-          ? item.locationRestrictions.join(', ')
-          : 'Worldwide Remote';
+      const location = formatHimalayasLocationRestrictions(item.locationRestrictions);
 
       jobs.push({
         sourceId: this.sourceId,

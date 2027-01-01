@@ -130,7 +130,8 @@ describe('source contracts and partial payloads', () => {
       [null, '20 USD/year', '30 USD/year', '10-50 USD/year', null]
     );
     assert.equal(r[3]!.location, 'UA, PL');
-    assert.equal(r[0]!.location, 'Worldwide Remote');
+    assert.equal(r[0]!.location, 'Unknown');
+    assert.equal(r[1]!.location, 'Worldwide Remote (no country restrictions)');
   });
   it('Jobicy distinguishes lower/upper limits from absent/invalid amounts and optional geographies', async () => {
     const jobs = [

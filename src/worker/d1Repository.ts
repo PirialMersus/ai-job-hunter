@@ -1,3 +1,6 @@
+import { applyHiringLocationEvidence, assessHiringLocation, hiringLocationSourceIds } from '../core/hiringLocation.js';
+import { getUserProfileConfig } from '../domain/candidateProfile.js';
+import type { GeoBlockedDiscovery } from '../jobs/internalApiClient.js';
 import { normalizeCompanyName, normalizeJobTitle } from '../core/deduplicator.js';
 import type {
   AnalysisQueueRepository,
@@ -342,6 +345,40 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
     return { jobId: newJobId, isNew: true, requeuedForAnalysis: false };
   }
 
+  async updateBlockedHiringLocation(item: GeoBlockedDiscovery): Promise<void> {
+    const job = item.job;
+    await this.database
+      .prepare(
+        `UPDATE jobs SET location=?, raw_description=?, work_format=?
+         WHERE user_id=? AND dedupe_hash=? AND source_id=?`
+      )
+      .bind(job.location, job.rawDescription, job.workFormatHint,
+        item.userId, item.dedupeHash, job.sourceId)
+      .run();
+  }
+
+  private async geoBlockedJobIds(userId?: string): Promise<string> {
+    const placeholders = hiringLocationSourceIds.map(() => '?').join(',');
+    const rows = await this.database.prepare(
+      `SELECT id, user_id, source_id, location, title, raw_description, work_format
+       FROM jobs WHERE (source_id IN (${placeholders})
+         OR lower(location || ' ' || title) LIKE '%only%'
+         OR lower(raw_description) LIKE '%only%'
+         OR lower(raw_description) LIKE '%must%'
+         OR lower(raw_description) LIKE '%countries%')
+         AND (? IS NULL OR user_id = ?)`
+    ).bind(...hiringLocationSourceIds, userId ?? null, userId ?? null).all<{
+      id: string; user_id: string; source_id: string; location: string;
+      title: string; raw_description: string; work_format: WorkFormat;
+    }>();
+    return JSON.stringify(rows.results.filter(row =>
+      assessHiringLocation({
+        sourceId: row.source_id, location: row.location, title: row.title,
+        rawDescription: row.raw_description, workFormatHint: row.work_format
+      }, getUserProfileConfig(row.user_id).candidateProfile.locationCountry).status === 'not_eligible'
+    ).map(row => row.id));
+  }
+
   async pruneMissingJobsForSource(sourceId: string, activeExternalIds: string[]): Promise<number> {
     if (activeExternalIds.length === 0) {
       return 0;
@@ -444,10 +481,11 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
         `SELECT id, job_id, priority_rank, prefilter_score, attempts, max_attempts, status, next_retry_at, last_error
          FROM analysis_queue
          WHERE status = 'pending' AND next_retry_at <= datetime('now')
+           AND job_id NOT IN (SELECT value FROM json_each(?))
          ORDER BY priority_rank ASC, prefilter_score DESC, created_at ASC
          LIMIT ?`
       )
-      .bind(limit)
+      .bind(await this.geoBlockedJobIds(), limit)
       .all<{
         id: string;
         job_id: string;
@@ -759,6 +797,10 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
     title: string;
     company: string;
     source_id: string;
+    user_id: string;
+    location: string;
+    raw_description: string;
+    work_format: WorkFormat;
     original_url: string;
     canonical_url: string;
     category_priority: JobPriority;
@@ -770,7 +812,10 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
     cover_letter_draft: string | null;
   }): AnalyzedJobView | null {
     try {
-      const analysis = JSON.parse(row.ai_analysis_json) as StructuredJobAnalysis;
+      const analysis = applyHiringLocationEvidence(JSON.parse(row.ai_analysis_json) as StructuredJobAnalysis,
+        { sourceId: row.source_id, location: row.location, title: row.title,
+          rawDescription: row.raw_description, workFormatHint: row.work_format },
+        getUserProfileConfig(row.user_id).candidateProfile.locationCountry);
       const contacts: PublicContacts = row.contacts_json
         ? (JSON.parse(row.contacts_json) as PublicContacts)
         : { careerPageUrl: null, recruiterNames: [], contactEmails: [], publicContactLinks: [] };
@@ -798,7 +843,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
   async getAnalyzedJobViewById(jobId: string): Promise<AnalyzedJobView | null> {
     const row = await this.database
       .prepare(
-        `SELECT id, title, company, source_id, original_url, canonical_url,
+        `SELECT id, title, company, source_id, user_id, location, raw_description, work_format, original_url, canonical_url,
                 category_priority, status, discovered_at, analyzed_at,
                 contacts_json, ai_analysis_json, cover_letter_draft
          FROM jobs
@@ -811,6 +856,10 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
         title: string;
         company: string;
         source_id: string;
+        user_id: string;
+        location: string;
+        raw_description: string;
+        work_format: WorkFormat;
         original_url: string;
         canonical_url: string;
         category_priority: JobPriority;
@@ -836,20 +885,25 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
     const orderByClause = buildVacancyAttractivenessOrderBy();
     const rows = await this.database
       .prepare(
-        `SELECT id, title, company, source_id, original_url, canonical_url,
+        `SELECT id, title, company, source_id, user_id, location, raw_description, work_format, original_url, canonical_url,
                 category_priority, status, discovered_at, analyzed_at,
                 contacts_json, ai_analysis_json, cover_letter_draft
          FROM jobs
          WHERE ai_analysis_json IS NOT NULL AND status != 'dismissed'
+           AND id NOT IN (SELECT value FROM json_each(?))
          ORDER BY ${orderByClause}
          LIMIT ? OFFSET ?`
       )
-      .bind(limit, offset)
+      .bind(await this.geoBlockedJobIds(), limit, offset)
       .all<{
         id: string;
         title: string;
         company: string;
         source_id: string;
+        user_id: string;
+        location: string;
+        raw_description: string;
+        work_format: WorkFormat;
         original_url: string;
         canonical_url: string;
         category_priority: JobPriority;
@@ -870,7 +924,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
     const orderByClause = buildVacancyAttractivenessOrderBy();
     const rows = await this.database
       .prepare(
-        `SELECT id, title, company, source_id, original_url, canonical_url,
+        `SELECT id, title, company, source_id, user_id, location, raw_description, work_format, original_url, canonical_url,
                 category_priority, status, discovered_at, analyzed_at,
                 contacts_json, ai_analysis_json, cover_letter_draft
          FROM jobs
@@ -884,6 +938,10 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
         title: string;
         company: string;
         source_id: string;
+        user_id: string;
+        location: string;
+        raw_description: string;
+        work_format: WorkFormat;
         original_url: string;
         canonical_url: string;
         category_priority: JobPriority;
@@ -920,9 +978,12 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
       whereCondition = `WHERE user_id = ? AND ai_analysis_json IS NOT NULL AND status != 'dismissed'`;
     }
 
+    const blocked = filter === 'saved' ? '[]' : await this.geoBlockedJobIds(userId);
+    whereCondition += ' AND id NOT IN (SELECT value FROM json_each(?))';
+
     const countRow = await this.database
       .prepare(`SELECT COUNT(*) as total FROM jobs ${whereCondition}`)
-      .bind(userId)
+      .bind(userId, blocked)
       .first<{ total: number }>();
 
     const totalCount = countRow?.total ?? 0;
@@ -933,7 +994,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
 
     const rows = await this.database
       .prepare(
-        `SELECT id, title, company, source_id, original_url, canonical_url,
+        `SELECT id, title, company, source_id, user_id, location, raw_description, work_format, original_url, canonical_url,
                 category_priority, status, discovered_at, analyzed_at,
                 contacts_json, ai_analysis_json, cover_letter_draft
          FROM jobs
@@ -941,12 +1002,16 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
          ORDER BY ${orderByClause}
          LIMIT ? OFFSET ?`
       )
-      .bind(userId, pageSize, offset)
+      .bind(userId, blocked, pageSize, offset)
       .all<{
         id: string;
         title: string;
         company: string;
         source_id: string;
+        user_id: string;
+        location: string;
+        raw_description: string;
+        work_format: WorkFormat;
         original_url: string;
         canonical_url: string;
         category_priority: JobPriority;
@@ -979,7 +1044,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
 
     const rows = await this.database
       .prepare(
-        `SELECT j.id, j.title, j.company, j.source_id, j.original_url, j.canonical_url,
+        `SELECT j.id, j.title, j.company, j.source_id, j.user_id, j.location, j.raw_description, j.work_format, j.original_url, j.canonical_url,
                 j.category_priority, j.status, j.discovered_at, j.analyzed_at,
                 j.contacts_json, j.ai_analysis_json, j.cover_letter_draft
          FROM jobs j
@@ -989,6 +1054,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
            AND j.ai_analysis_json IS NOT NULL
            AND j.category_priority = 'A'
            AND j.ukraine_eligible = 'eligible'
+           AND j.id NOT IN (SELECT value FROM json_each(?))
            AND j.hireability_score >= ?
            AND j.skills_match_score >= ?
            AND j.job_quality_score >= ?
@@ -997,6 +1063,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
          LIMIT 20`
       )
       .bind(
+        await this.geoBlockedJobIds(),
         settings.instantMinHireabilityScore,
         settings.instantMinSkillsMatchScore,
         settings.instantMinJobQualityScore
@@ -1006,6 +1073,10 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
         title: string;
         company: string;
         source_id: string;
+        user_id: string;
+        location: string;
+        raw_description: string;
+        work_format: WorkFormat;
         original_url: string;
         canonical_url: string;
         category_priority: JobPriority;
@@ -1035,7 +1106,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
 
     const rows = await this.database
       .prepare(
-        `SELECT j.id, j.title, j.company, j.source_id, j.original_url, j.canonical_url,
+        `SELECT j.id, j.title, j.company, j.source_id, j.user_id, j.location, j.raw_description, j.work_format, j.original_url, j.canonical_url,
                 j.category_priority, j.status, j.discovered_at, j.analyzed_at,
                 j.contacts_json, j.ai_analysis_json, j.cover_letter_draft
          FROM jobs j
@@ -1047,6 +1118,7 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
            AND j.ai_analysis_json IS NOT NULL
            AND j.category_priority IN (${placeholders})
            AND j.ukraine_eligible != 'not_eligible'
+           AND j.id NOT IN (SELECT value FROM json_each(?))
            AND COALESCE(j.hireability_score, 0) >= 50
            AND COALESCE(j.skills_match_score, 0) >= 45
            AND json_extract(j.ai_analysis_json, '$.overallRecommendation') != 'reject'
@@ -1058,12 +1130,16 @@ export class D1JobRepository implements JobRepository, AnalysisQueueRepository {
            ${attractivenessOrderBy}
          LIMIT ?`
       )
-      .bind(...allowedPriorities, settings.maxDigestJobs)
+      .bind(...allowedPriorities, await this.geoBlockedJobIds(), settings.maxDigestJobs)
       .all<{
         id: string;
         title: string;
         company: string;
         source_id: string;
+        user_id: string;
+        location: string;
+        raw_description: string;
+        work_format: WorkFormat;
         original_url: string;
         canonical_url: string;
         category_priority: JobPriority;

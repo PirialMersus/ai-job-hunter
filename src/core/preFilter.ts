@@ -1,3 +1,4 @@
+import { assessHiringLocation, hiringLocationSourceIds, type HiringLocationAssessment } from './hiringLocation.js';
 import { normalizeCompanyName, normalizeJobTitle } from './deduplicator.js';
 import type { ProfilePreFilterRules } from '../domain/candidateProfile.js';
 import type {
@@ -114,34 +115,6 @@ const ODESA_LOCATION_PATTERN = /(?<![\p{L}\p{N}])(odesa|odessa|одеса|оде
 const UKRAINE_OR_GLOBAL_REMOTE_PATTERN = /(?<![\p{L}\p{N}])(ukraine|україна|україні|украина|украине|worldwide|global|anywhere|emea|europe)(?![\p{L}\p{N}])/iu;
 const REMOTE_WORD_PATTERN = /(?<![\p{L}\p{N}])(remote|віддалено|удаленно|удалённо)(?![\p{L}\p{N}])/iu;
 const UNKNOWN_LOCATION_PATTERN = /^(unknown|unspecified|n\/a|none|\s*)$/i;
-const DISALLOWED_LOCATION_PATTERN = /\b(united states|u\.s\.a?\.?|usa|us|canada|united kingdom|uk|australia|new zealand|north america|latam|latin america|apac|india|germany|france|spain|italy|netherlands|poland|brazil|mexico|singapore|japan)\b/i;
-const EXPLICIT_FOREIGN_ONLY_PATTERN = /\b(united states only|u\.s\. only|us only|usa only|us-based only|canada only|uk only|north america only|must be located in (the )?(us|u\.s\.|usa|united states|canada|uk)|must reside in (the )?(us|u\.s\.|usa|united states|canada|uk))\b/i;
-
-function getDisallowedGeoReason(job: RawDiscoveredJob): string | null {
-  const location = job.location.trim();
-  const combinedText = `${job.title} ${location} ${job.rawDescription}`;
-  const hasAllowedGeoInLocation =
-    UKRAINE_OR_GLOBAL_REMOTE_PATTERN.test(location) || ODESA_LOCATION_PATTERN.test(location);
-  const hasAllowedGeoAnywhere =
-    hasAllowedGeoInLocation || UKRAINE_OR_GLOBAL_REMOTE_PATTERN.test(combinedText);
-  const isOfficeOrHybrid = job.workFormatHint === 'office' || job.workFormatHint === 'hybrid';
-
-  if (!hasAllowedGeoInLocation && EXPLICIT_FOREIGN_ONLY_PATTERN.test(combinedText)) {
-    return 'Explicitly restricted to another country/region';
-  }
-
-  if (
-    !isOfficeOrHybrid &&
-    !hasAllowedGeoAnywhere &&
-    !UNKNOWN_LOCATION_PATTERN.test(location) &&
-    DISALLOWED_LOCATION_PATTERN.test(location)
-  ) {
-    return `Restricted to location: ${location}`;
-  }
-
-  return null;
-}
-
 function isMatchedBySuppressedPatterns(
   job: RawDiscoveredJob,
   suppressedPatterns: readonly SuppressedPattern[]
@@ -170,7 +143,7 @@ function isMatchedBySuppressedPatterns(
   return false;
 }
 
-function evaluateLocationAdjustment(job: RawDiscoveredJob): {
+function evaluateLocationAdjustment(job: RawDiscoveredJob, hiring: HiringLocationAssessment): {
   scoreDelta: number;
   reason: string | null;
   restrictionNote: string | null;
@@ -178,6 +151,9 @@ function evaluateLocationAdjustment(job: RawDiscoveredJob): {
   const combinedLocation = `${job.location} ${job.title}`;
   const combinedText = `${combinedLocation} ${job.rawDescription}`;
 
+  if (hiring.status === 'conditional') {
+    return { scoreDelta: 0, reason: null, restrictionNote: hiring.evidence };
+  }
   if (ODESA_LOCATION_PATTERN.test(combinedText)) {
     return {
       scoreDelta: 14,
@@ -188,7 +164,8 @@ function evaluateLocationAdjustment(job: RawDiscoveredJob): {
 
   const isRemote = job.workFormatHint === 'remote' || REMOTE_WORD_PATTERN.test(combinedText);
 
-  if (isRemote && UKRAINE_OR_GLOBAL_REMOTE_PATTERN.test(combinedText)) {
+  if (isRemote && (hiring.status === 'eligible' ||
+      (!hiringLocationSourceIds.includes(job.sourceId) && UKRAINE_OR_GLOBAL_REMOTE_PATTERN.test(combinedText)))) {
     return {
       scoreDelta: 8,
       reason: 'Remote with Ukraine or global eligibility',
@@ -226,7 +203,8 @@ function evaluateLocationAdjustment(job: RawDiscoveredJob): {
 export function evaluateVacancyPreFilter(
   job: RawDiscoveredJob,
   suppressedPatterns: readonly SuppressedPattern[] = [],
-  profileRules?: ProfilePreFilterRules
+  profileRules?: ProfilePreFilterRules,
+  candidateCountry = 'Ukraine'
 ): PreFilterDecision {
   const combinedText = `${job.title} ${job.location} ${job.rawDescription}`.toLowerCase();
   const normalizedTitle = job.title.toLowerCase();
@@ -262,8 +240,8 @@ export function evaluateVacancyPreFilter(
     }
   }
 
-  const disallowedGeoReason = getDisallowedGeoReason(job);
-  if (disallowedGeoReason !== null) {
+  const hiring = assessHiringLocation(job, candidateCountry);
+  if (hiring.status === 'not_eligible') {
     return {
       accepted: false,
       priority: 'C',
@@ -272,7 +250,7 @@ export function evaluateVacancyPreFilter(
       prefilterScore: 0,
       matchReasons: [],
       locationRestrictionNote: null,
-      rejectionReason: disallowedGeoReason
+      rejectionReason: hiring.evidence
     };
   }
 
@@ -347,7 +325,7 @@ export function evaluateVacancyPreFilter(
   let prefilterScore = baseScoreByPriority[matchedRule.priority];
   prefilterScore += Math.min(20, matchedTechCount * 4);
 
-  const locationAdjustment = evaluateLocationAdjustment(job);
+  const locationAdjustment = evaluateLocationAdjustment(job, hiring);
   prefilterScore += locationAdjustment.scoreDelta;
   if (locationAdjustment.reason !== null) {
     matchReasons.push(locationAdjustment.reason);

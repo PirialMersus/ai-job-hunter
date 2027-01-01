@@ -13,6 +13,12 @@ import type { FetchFunction } from '../providers/sources/httpFetchHelper.js';
 
 const RETRY = Symbol('retry');
 
+export interface GeoBlockedDiscovery {
+  userId: string;
+  dedupeHash: string;
+  job: RawDiscoveredJob;
+}
+
 export interface WorkerInternalApiClientConfig {
   baseUrl: string;
   internalApiSecret: string;
@@ -174,9 +180,10 @@ export class WorkerInternalApiClient {
       matchedCategoryLabel: string;
       prefilterScore: number;
       contacts: PublicContacts;
-    }>
+    }>,
+    geoBlocked: GeoBlockedDiscovery[] = []
   ): Promise<{ inserted: number; updated: number }> {
-    return await this.requestJson('POST', '/internal/jobs/ingest', { items });
+    return await this.requestJson('POST', '/internal/jobs/ingest', { items, geoBlocked });
   }
 
   async claimPendingQueueBatch(limit: number): Promise<{

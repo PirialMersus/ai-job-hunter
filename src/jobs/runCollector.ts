@@ -8,6 +8,7 @@ import {
   normalizeJobUrl
 } from '../core/deduplicator.js';
 import { evaluateVacancyPreFilter } from '../core/preFilter.js';
+import { assessHiringLocation } from '../core/hiringLocation.js';
 import { getUserProfileConfig, USER_PROFILES } from '../domain/candidateProfile.js';
 import type { JobSourceAdapter } from '../domain/interfaces.js';
 import { GeminiProvider } from '../providers/ai/geminiProvider.js';
@@ -22,7 +23,7 @@ import { JobicySourceAdapter } from '../providers/sources/jobicySource.js';
 import { LeverSourceAdapter } from '../providers/sources/leverSource.js';
 import { RemoteOkSourceAdapter } from '../providers/sources/remoteOkSource.js';
 import { RemotiveSourceAdapter } from '../providers/sources/remotiveSource.js';
-import { WorkerInternalApiClient } from './internalApiClient.js';
+import { WorkerInternalApiClient, type GeoBlockedDiscovery } from './internalApiClient.js';
 import { collectWithGreenhouseCooldown, defaultSourceTiming, type SourceTiming } from './greenhouseCooldown.js';
 
 export interface CollectorRunnerResult {
@@ -193,13 +194,25 @@ export async function runCollectorPipeline(options: {
           result.jobsDiscovered += rawJobs.length;
 
           const acceptedBatch = [];
+          const geoBlocked: GeoBlockedDiscovery[] = [];
           const activeProfiles = Object.values(USER_PROFILES);
           for (const job of rawJobs) {
             for (const profile of activeProfiles) {
+              const candidateCountry = profile.candidateProfile.locationCountry;
+              if (assessHiringLocation(job, candidateCountry).status === 'not_eligible') {
+                const canonicalUrl = normalizeJobUrl(job.originalUrl);
+                geoBlocked.push({
+                  userId: profile.userId,
+                  dedupeHash: computeJobDedupeHash(job.company, job.title, canonicalUrl),
+                  job
+                });
+                continue;
+              }
               const decision = evaluateVacancyPreFilter(
                 job,
                 suppressedPatterns,
-                profile.preFilterRules
+                profile.preFilterRules,
+                candidateCountry
               );
               if (!decision.accepted) {
                 continue;
@@ -234,6 +247,10 @@ export async function runCollectorPipeline(options: {
             const ingestRes = await apiClient.ingestJobsBatch(chunk);
             result.jobsIngestedNew += ingestRes.inserted;
             result.jobsUpdated += ingestRes.updated;
+          }
+
+          for (let offset = 0; offset < geoBlocked.length; offset += 15) {
+            await apiClient.ingestJobsBatch([], geoBlocked.slice(offset, offset + 15));
           }
 
           if (rawJobs.length > 0) {

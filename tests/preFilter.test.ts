@@ -140,8 +140,9 @@ describe('preFilter', () => {
 
 it('separates explicit foreign restriction, office geography, and unknown geography before scoring',()=>{
   const check=(o:Partial<RawDiscoveredJob>)=>evaluateVacancyPreFilter(createSampleJob({rawDescription:'web role',...o}));
-  assert.match(check({location:'Canada',workFormatHint:'remote'}).rejectionReason!,/Restricted to location/);
-  assert.match(check({location:'remote',rawDescription:'UK only'}).rejectionReason!,/Explicitly restricted/);
+  assert.match(check({sourceId:'himalayas-remote',location:'Canada',workFormatHint:'remote'}).rejectionReason!,/не входит/);
+  assert.equal(check({sourceId:'arbeitnow-remote',location:'Canada',workFormatHint:'remote'}).accepted,true);
+  assert.match(check({location:'remote',rawDescription:'UK only'}).rejectionReason!,/не входит/);
   assert.ok(check({location:'unspecified',workFormatHint:'hybrid'}).matchReasons.some(s=>s.includes('Unknown geography')));
   assert.equal(check({location:'Kosovo',workFormatHint:'office'}).accepted,true);
   assert.equal(check({title:'Content Manager',rawDescription:'Maintain editorial calendar'}).accepted,false);
