@@ -11,6 +11,7 @@ import {
 } from '../providers/telegram/telegramBotHandler.js';
 import { TelegramClient } from '../providers/telegram/telegramClient.js';
 import { sendDailySearchReport } from './dailySearchReport.js';
+import { isGreenhouseCooldown, noCooldown } from '../jobs/greenhouseCooldown.js';
 import {
   sendDailyDigestIfDue,
   sendPendingInstantAlerts
@@ -321,6 +322,26 @@ export function createWorkerApp(options: { fetchFn?: FetchFunction } = {}) {
         if (method === 'GET' && path === '/internal/feedback/summary') {
           const summary = await repository.getRecentFeedbackSummary(15);
           return jsonResponse({ summary }, 200);
+        }
+
+        if (path === '/internal/sources/greenhouse-cooldown') {
+          const key = 'greenhouse_source_cooldown';
+          if (method === 'GET') {
+            const stored = await repository.getSetting(key);
+            const state: unknown = stored ? JSON.parse(stored) : noCooldown;
+            if (!isGreenhouseCooldown(state)) return jsonResponse({ error: 'Invalid stored cooldown' }, 500);
+            return jsonResponse(state);
+          }
+          if (method === 'POST') {
+            const parsed = await readLimitedJsonBody<unknown>(request, MAX_INTERNAL_BODY_BYTES);
+            if (!parsed.ok) return parsed.response;
+            if (!isGreenhouseCooldown(parsed.data)) {
+              return jsonResponse({ error: 'Invalid Greenhouse cooldown' }, 400);
+            }
+            const { untilMs, failures } = parsed.data;
+            await repository.setSetting(key, JSON.stringify({ untilMs, failures }));
+            return jsonResponse({ ok: true });
+          }
         }
 
         if (method === 'POST' && path === '/internal/sources/status') {

@@ -19,6 +19,7 @@ function fixture(rows: string[] = []) {
   const api = {
     acquireRunLock: async () => 'run',
     getSuppressedPatterns: async () => [],
+    getGreenhouseCooldown: async () => ({ untilMs: 0, failures: 0 }),
     reportSourceStatus: async (d: Record<string, unknown>) => {
       statuses.push(d);
     },
@@ -169,7 +170,11 @@ it('enumerates configured production sources and returns an accurate per-source 
   };
   const f = fixture();
   try {
-    const r = await runCollectorPipeline({ env: {}, apiClient: f.client });
+    const r = await runCollectorPipeline({
+      env: {},
+      apiClient: f.client,
+      sourceTiming: { now: Date.now, random: () => 0, sleep: async () => {} }
+    });
     assert.equal(r.sourceFailures, r.sourcesProcessed);
     assert.ok(r.sourcesProcessed >= 8);
     assert.equal(f.finishes[0]?.status, 'partial');

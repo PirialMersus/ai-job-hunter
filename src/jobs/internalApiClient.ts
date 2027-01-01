@@ -1,3 +1,4 @@
+import type { GreenhouseCooldown } from './greenhouseCooldown.js';
 import { withRequestDeadline } from '../utils/request.js';
 import type {
   AnalysisQueueItem,
@@ -142,6 +143,14 @@ export class WorkerInternalApiClient {
       '/internal/feedback/summary'
     );
     return res.summary;
+  }
+
+  async getGreenhouseCooldown(): Promise<GreenhouseCooldown> {
+    return this.requestJson<GreenhouseCooldown>('GET', '/internal/sources/greenhouse-cooldown');
+  }
+
+  async setGreenhouseCooldown(state: GreenhouseCooldown): Promise<void> {
+    await this.requestJson('POST', '/internal/sources/greenhouse-cooldown', state);
   }
 
   async reportSourceStatus(params: {

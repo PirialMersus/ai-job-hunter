@@ -2,6 +2,12 @@
 import { errorMessage, withRequestDeadline } from '../../utils/request.js';
 export type FetchFunction = typeof fetch;
 
+export class SourceRateLimitError extends Error {
+  constructor(readonly url: string, readonly retryAfter: string | null) {
+    super(`HTTP 429 from ${url}`);
+  }
+}
+
 export class SourceReadTimeout extends Error {
   constructor(readonly timeoutMs: number, cause: unknown) {
     super(`Source GET deadline exceeded (${timeoutMs} ms)`, { cause });
@@ -24,6 +30,9 @@ export async function fetchTextWithTimeout(
         signal
       });
 
+      if (response.status === 429) {
+        throw new SourceRateLimitError(url, response.headers.get('Retry-After'));
+      }
       if (!response.ok) {
         throw new Error(`HTTP ${response.status} from ${url}`);
       }

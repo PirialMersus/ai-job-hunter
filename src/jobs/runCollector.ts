@@ -23,6 +23,7 @@ import { LeverSourceAdapter } from '../providers/sources/leverSource.js';
 import { RemoteOkSourceAdapter } from '../providers/sources/remoteOkSource.js';
 import { RemotiveSourceAdapter } from '../providers/sources/remotiveSource.js';
 import { WorkerInternalApiClient } from './internalApiClient.js';
+import { collectWithGreenhouseCooldown, defaultSourceTiming, type SourceTiming } from './greenhouseCooldown.js';
 
 export interface CollectorRunnerResult {
   lockAcquired: boolean;
@@ -117,6 +118,7 @@ export async function runCollectorPipeline(options: {
   apiClient?: WorkerInternalApiClient;
   sources?: JobSourceAdapter[];
   aiRouter?: AiRouter;
+  sourceTiming?: SourceTiming;
 }): Promise<CollectorRunnerResult> {
   const env = options.env;
   const workerUrl = (env.WORKER_INTERNAL_API_URL ?? '').trim();
@@ -180,9 +182,13 @@ export async function runCollectorPipeline(options: {
       const sources = options.sources ?? buildConfiguredSources(env);
       const suppressedPatterns = await apiClient.getSuppressedPatterns();
 
-      for (const source of sources) {
-        result.sourcesProcessed += 1;
-        try {
+      await collectWithGreenhouseCooldown({
+        sources,
+        timing: options.sourceTiming ?? defaultSourceTiming,
+        consider: () => { result.sourcesProcessed += 1; },
+        load: () => apiClient.getGreenhouseCooldown(),
+        save: state => apiClient.setGreenhouseCooldown(state),
+        collect: async source => {
           const rawJobs = await source.fetchLatestJobs();
           result.jobsDiscovered += rawJobs.length;
 
@@ -247,7 +253,8 @@ export async function runCollectorPipeline(options: {
             endpointOrToken: source.sourceId,
             success: true
           });
-        } catch (sourceError) {
+        },
+        fail: async (source, sourceError) => {
           result.sourceFailures += 1;
           result.errorsCount += 1;
           runStatus = 'partial';
@@ -262,7 +269,7 @@ export async function runCollectorPipeline(options: {
             errorMessage: message
           });
         }
-      }
+      });
     }
 
     const aiRouter =
@@ -412,7 +419,9 @@ export async function runCollectorPipeline(options: {
       jobsFilteredIn: result.jobsFilteredIn,
       jobsPruned: result.jobsPruned,
       errorsCount: result.errorsCount,
-      errorSummary: errorsSummary.length > 0 ? errorsSummary.join(' | ').slice(0, 1000) : null
+      errorSummary: errorsSummary.length > 0
+        ? errorsSummary.map(message => message.slice(0, 280)).join(' | ').slice(0, 16_000)
+        : null
     });
   }
 

@@ -64,8 +64,8 @@ export async function buildDailyReport(db: D1DatabaseLike, w: Window): Promise<s
       .first<Counts>(),
     db
       .prepare(
-        `SELECT DISTINCT substr(error_summary,1,160) msg FROM task_runs
-      WHERE ${scope} AND length(trim(error_summary))>0 ORDER BY msg LIMIT 3`
+        `SELECT DISTINCT error_summary msg FROM task_runs
+      WHERE ${scope} AND length(trim(error_summary))>0 ORDER BY msg`
       )
       .bind(w.start, w.end)
       .all<{ msg: string }>(),
@@ -74,6 +74,20 @@ export async function buildDailyReport(db: D1DatabaseLike, w: Window): Promise<s
       .all<{ id: string; n: number }>()
   ]);
   if (!c) throw new Error('Missing daily run totals');
+  const details = [...new Set(errors.results.flatMap(r => r.msg.split(' | ')).map(
+    message => message.trim().replace(/(HTTP \d+) from https?:\/\/\S+/g, '$1')
+  ))].filter(Boolean);
+  const errorLines: string[] = [];
+  let remaining = 2400;
+  for (const message of details) {
+    const line = '⚠️ ' + escape(message.length > 140 ? message.slice(0, 139) + '…' : message);
+    if (line.length + 1 > remaining) break;
+    remaining -= line.length + 1;
+    errorLines.push(line);
+  }
+  if (errorLines.length < details.length) {
+    errorLines.push('… Ещё сообщений об ошибках: ' + (details.length - errorLines.length));
+  }
   return [
     '<b>📊 Суточный отчёт поиска вакансий</b>',
     `Период: ${w.previous} 09:00 → ${w.date} 09:00 (Киев)`,
@@ -89,7 +103,10 @@ export async function buildDailyReport(db: D1DatabaseLike, w: Window): Promise<s
     `• Проанализировано ИИ: <b>${c.analyzed}</b>`,
     `• Отправлено уведомлений: <b>${c.notifications}</b>`,
     `• Количество ошибок: <b>${c.errors}</b>`,
-    ...errors.results.map((r) => '⚠️ ' + escape(r.msg)),
+    ...errorLines,
+    ...(details.some(message => /отложен.*HTTP 429|HTTP 429.*отложен|хранилище паузы/i.test(message))
+      ? ['Отложенные по лимиту источники включены в сумму проверок и ошибок; их вакансии сохранены.']
+      : []),
     ...(users.results.length
       ? [
           '',
